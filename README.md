@@ -29,8 +29,7 @@ Instrument macros (volume, arpeggio, pitch, per-operator TL/AR, etc.) are read/w
 
 `.vgm` / `.vgz` are register logs; only instruments actually played appear.
 
-Byte layouts and per-format serialization limits are documented in each
-header under `include/ym2612_format/`.
+Byte layouts are described in the sources under `src/`.
 
 ## Build
 
@@ -39,7 +38,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-miniz is vendored under `third_party/miniz`. nlohmann/json is fetched with FetchContent when `YM2612_FORMAT_BUILD_CLI=ON`.
+miniz is vendored under `third_party/miniz`; there are no other dependencies.
 
 ### Options
 

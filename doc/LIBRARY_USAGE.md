@@ -10,21 +10,21 @@ target_link_libraries(your_target PRIVATE ym2612_format)
 ```
 
 ```cpp
-#include <ym2612_format/ym2612_format.hpp>
+#include <ym2612_format/converter.hpp>
 
 using namespace ym2612_format;
 
-// Parse a file identified as DMP (also accepts truncated legacy presets)
-auto result = parse(data, size, Format::Dmp);
+// Find the format, trying the hint first
+ParseResult result = parse(data, size, format_from_string(".dmp"), "my_patch");
 
-// Strict low-level DMP parser, suitable for format sniffing
-auto result = dmp::parse(data, size, "my_patch");
+// Read one format only
+ParseResult preset = parse_as(Format::Dmp, data, size, "my_patch");
 
-// Serialize to a different format
-auto bytes = fui::serialize(patch);
-
-// High-level API with Format enum
-auto bytes = serialize(Format::Fui, patch);
+if (is_ok(result))
+  for (const Patch &patch : get_ok(result).patches)
+    SerializeResult bytes = serialize(Format::Fui, patch);
+else
+  std::cerr << get_error(result).message << "\n";
 ```
 
 `all_formats()` returns a `FormatInfo` for every format; each entry's `aliases` field lists additional extensions beyond its primary `extension` (e.g. VGM's `extension` is `vgm` with `aliases` `["vgz"]`).

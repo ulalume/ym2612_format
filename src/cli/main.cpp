@@ -1,424 +1,321 @@
-#include "ym2612_format/ym2612_format.hpp"
+#include "ym2612_format/converter.hpp"
 
-#include <algorithm>
-#include <cstring>
+#include "json.hpp"
+#include "macros.hpp"
+#include "text.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <string>
-#include <system_error>
-#include <vector>
-
-#include <nlohmann/json.hpp>
+#include <set>
 
 namespace fs = std::filesystem;
 using namespace ym2612_format;
 
 namespace {
 
-void print_usage(const char *prog) {
+constexpr const char *kConvertUsage =
+    " convert <input> -o <output> [-f <format>]\n";
+constexpr const char *kInfoUsage = " info [--json] <input> [<input2> ...]\n";
+
+int usage(const std::string &program) {
   std::cerr << "Usage:\n"
-            << "  " << prog << " convert <input> -o <output> [-f <format>]\n"
-            << "  " << prog << " info [--json] <input> [<input2> ...]\n"
-            << "  " << prog << " formats\n"
+            << "  " << program << kConvertUsage << "  " << program << kInfoUsage
+            << "  " << program << " formats\n"
             << "\n"
             << "Commands:\n"
             << "  convert   Convert between YM2612 patch formats\n"
             << "  info      Display patch information\n"
             << "  formats   List supported formats\n";
+  return 1;
 }
 
+int fail(const std::string &message) {
+  std::cerr << "Error: " << message << "\n";
+  return 1;
+}
+
+std::string quoted(const fs::path &path) { return '"' + path.string() + '"'; }
+
+/// Empty when the file cannot be read.
 std::vector<uint8_t> read_file(const fs::path &path) {
   std::ifstream file(path, std::ios::binary);
-  if (!file)
-    return {};
-  return std::vector<uint8_t>{std::istreambuf_iterator<char>(file),
-                               std::istreambuf_iterator<char>()};
+  return {std::istreambuf_iterator<char>(file), {}};
 }
 
 bool write_file(const fs::path &path, const std::vector<uint8_t> &data) {
   std::ofstream file(path, std::ios::binary);
-  if (!file)
-    return false;
   file.write(reinterpret_cast<const char *>(data.data()),
              static_cast<std::streamsize>(data.size()));
   return file.good();
 }
 
-std::string extension_of(const fs::path &path) {
-  auto ext = path.extension().string();
-  if (!ext.empty() && ext.front() == '.')
-    ext = ext.substr(1);
-  std::transform(ext.begin(), ext.end(), ext.begin(),
-                 [](unsigned char c) { return std::tolower(c); });
-  return ext;
+ParseResult parse_file(const std::vector<uint8_t> &data, const fs::path &path) {
+  return parse(data.data(), data.size(),
+               format_from_string(path.extension().string()),
+               path.stem().string());
 }
 
-void print_macro_summary(const char *name, const Macro &m) {
-  if (!m.empty())
-    std::cout << name << "(" << m.values.size() << ")";
-}
+// ---- formats ----
 
-void print_patch(const Patch &patch, size_t index = 0) {
-  std::cout << "--- Patch";
-  if (index > 0)
-    std::cout << " #" << index;
-  std::cout << " ---\n";
-  std::cout << "Name:      " << patch.name << "\n";
-  std::cout << "Algorithm: " << static_cast<int>(patch.algorithm) << "\n";
-  std::cout << "Feedback:  " << static_cast<int>(patch.feedback) << "\n";
-  std::cout << "AMS:       " << static_cast<int>(patch.ams) << "\n";
-  std::cout << "FMS:       " << static_cast<int>(patch.fms) << "\n";
-  std::cout << "LFO:       " << (patch.lfo_enable ? "on" : "off")
-            << " freq=" << static_cast<int>(patch.lfo_frequency) << "\n";
-  std::cout << "Panning:   L=" << (patch.left ? "on" : "off")
-            << " R=" << (patch.right ? "on" : "off") << "\n";
-
-  for (int i = 0; i < 4; ++i) {
-    const auto &op = patch.operators[i];
-    std::cout << "  OP" << (i + 1) << ": "
-              << "AR=" << static_cast<int>(op.ar)
-              << " DR=" << static_cast<int>(op.dr)
-              << " SR=" << static_cast<int>(op.sr)
-              << " RR=" << static_cast<int>(op.rr)
-              << " SL=" << static_cast<int>(op.sl)
-              << " TL=" << static_cast<int>(op.tl)
-              << " KS=" << static_cast<int>(op.ks)
-              << " ML=" << static_cast<int>(op.ml)
-              << " DT=" << static_cast<int>(op.dt);
-    if (op.ssg_enable)
-      std::cout << " SSG=" << static_cast<int>(op.ssg);
-    if (op.am)
-      std::cout << " AM";
-    if (!op.enable)
-      std::cout << " (disabled)";
-    std::cout << "\n";
-  }
-
-  // Macro summary
-  if (patch.has_macros()) {
-    const auto &cm = patch.macros;
-    if (!cm.empty()) {
-      std::cout << "Macros:    ";
-      bool first = true;
-      auto show = [&](const char *name, const Macro &m) {
-        if (!m.empty()) {
-          if (!first) std::cout << ", ";
-          std::cout << name << "(" << m.values.size() << ")";
-          first = false;
-        }
-      };
-      show("volume", cm.volume);
-      show("arpeggio", cm.arpeggio);
-      show("duty", cm.duty);
-      show("wave", cm.wave);
-      show("pitch", cm.pitch);
-      show("ex1", cm.ex1);
-      show("ex2", cm.ex2);
-      show("ex3", cm.ex3);
-      show("algorithm", cm.algorithm);
-      show("feedback", cm.feedback);
-      show("fms", cm.fms);
-      show("ams", cm.ams);
-      show("pan_left", cm.pan_left);
-      show("pan_right", cm.pan_right);
-      show("phase_reset", cm.phase_reset);
-      std::cout << "\n";
-    }
-    for (int i = 0; i < 4; ++i) {
-      const auto &om = patch.operator_macros[i];
-      if (!om.empty()) {
-        std::cout << "OP" << (i + 1) << " Macros: ";
-        bool first = true;
-        auto show = [&](const char *name, const Macro &m) {
-          if (!m.empty()) {
-            if (!first) std::cout << ", ";
-            std::cout << name << "(" << m.values.size() << ")";
-            first = false;
-          }
-        };
-        show("tl", om.tl);
-        show("ar", om.ar);
-        show("dr", om.dr);
-        show("d2r", om.d2r);
-        show("rr", om.rr);
-        show("sl", om.sl);
-        show("dt", om.dt);
-        show("ml", om.ml);
-        show("rs", om.rs);
-        show("ssg", om.ssg);
-        show("am", om.am);
-        std::cout << "\n";
-      }
-    }
-  }
-}
-
-int cmd_formats() {
-  auto fmts = all_formats();
+int run_formats() {
   std::cout << "Supported formats:\n\n";
-  for (const auto &f : fmts) {
-    std::cout << "  ." << f.extension << "  " << f.name;
-    std::cout << "  [";
-    if (f.can_read) std::cout << "read";
-    if (f.can_read && f.can_write) std::cout << "/";
-    if (f.can_write) std::cout << "write";
-    std::cout << "]";
-    if (f.is_text) std::cout << " (text)";
-    std::cout << "\n";
-  }
+  for (const FormatInfo &info : all_formats())
+    std::cout << "  ." << info.extension << "  " << info.name << "  [read"
+              << (info.can_write ? "/write]" : "]")
+              << (info.is_text ? " (text)" : "") << "\n";
   return 0;
 }
 
-std::string patch_mml_body(const Patch &patch) {
-  auto result = ctrmml::serialize_text(patch);
-  if (!is_ok(result))
-    return {};
-  const auto &mml = get_ok(result);
-  // Output is "@1 fm ; name\n...". Strip the "@1 fm" prefix.
-  auto fm_pos = mml.find("fm");
-  if (fm_pos == std::string::npos)
-    return mml;
-  auto body = mml.substr(fm_pos + 2);
-  // Trim the leading space: " ; name\n..." -> "; name\n..."
-  if (!body.empty() && body[0] == ' ')
-    body = body.substr(1);
-  return body;
+// ---- info ----
+
+template <class Macros, size_t N>
+void print_macros(const std::string &title, const Macros &macros,
+                  const MacroField<Macros> (&fields)[N]) {
+  if (macros.empty())
+    return;
+  std::cout << title;
+  const char *separator = "";
+  for (auto [name, member] : fields)
+    if (const Macro &macro = macros.*member; !macro.empty()) {
+      std::cout << separator << name << "(" << macro.values.size() << ")";
+      separator = ", ";
+    }
+  std::cout << "\n";
 }
 
-nlohmann::json patch_to_json(const Patch &patch, const std::string &file) {
-  using json = nlohmann::json;
-  json j;
-  j["file"] = file;
-  j["name"] = patch.name;
-  j["algorithm"] = patch.algorithm;
-  j["feedback"] = patch.feedback;
-  j["has_macros"] = patch.has_macros();
-  j["mml"] = patch_mml_body(patch);
-  return j;
+void print_patch(const Patch &patch, const std::string &number) {
+  auto on = [](bool value) { return value ? "on" : "off"; };
+  std::cout << "--- Patch" << number << " ---\n"
+            << "Name:      " << patch.name << "\n"
+            << "Algorithm: " << int(patch.algorithm) << "\n"
+            << "Feedback:  " << int(patch.feedback) << "\n"
+            << "AMS:       " << int(patch.ams) << "\n"
+            << "FMS:       " << int(patch.fms) << "\n"
+            << "LFO:       " << on(patch.lfo_enable)
+            << " freq=" << int(patch.lfo_frequency) << "\n"
+            << "Panning:   L=" << on(patch.left) << " R=" << on(patch.right)
+            << "\n";
+  int index = 0;
+  for (const Operator &op : patch.operators) {
+    std::cout << "  OP" << ++index << ": AR=" << int(op.ar)
+              << " DR=" << int(op.dr) << " SR=" << int(op.sr)
+              << " RR=" << int(op.rr) << " SL=" << int(op.sl)
+              << " TL=" << int(op.tl) << " KS=" << int(op.ks)
+              << " ML=" << int(op.ml) << " DT=" << int(op.dt);
+    if (op.ssg_enable)
+      std::cout << " SSG=" << int(op.ssg);
+    std::cout << (op.am ? " AM" : "") << (op.enable ? "" : " (disabled)")
+              << "\n";
+  }
+  print_macros("Macros:    ", patch.macros, kChannelMacros);
+  for (size_t i = 0; i < 4; ++i)
+    print_macros("OP" + std::to_string(i + 1) + " Macros: ",
+                 patch.operator_macros[i], kOperatorMacros);
 }
 
-int cmd_info(const std::vector<fs::path> &input_paths, bool json_output) {
-  using json = nlohmann::json;
+Json to_json(const Patch &patch, const std::string &file) {
+  // The instrument without its number: "@1 fm ; name\n..."
+  const std::string mml = get_ok(serialize_text(Format::Mml, patch));
+  return Json::Object{{"file", file},
+                      {"name", patch.name},
+                      {"algorithm", patch.algorithm},
+                      {"feedback", patch.feedback},
+                      {"has_macros", patch.has_macros()},
+                      {"mml", mml.substr(mml.find(';'))}};
+}
 
-  json all_patches = json::array();
-  json all_warnings = json::array();
-  int errors = 0;
+/// Replaces what is not UTF-8, as names are bytes from the file.
+std::string valid_utf8(std::string_view text) {
+  std::string out;
+  while (!text.empty()) {
+    const auto lead = static_cast<unsigned char>(text[0]);
+    const size_t size = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    uint32_t code = lead & (size == 1 ? 0x7F : 0xFF >> (size + 1));
+    bool valid =
+        (lead < 0x80 || (lead >= 0xC2 && lead <= 0xF4)) && size <= text.size();
+    for (size_t i = 1; valid && i < size; ++i) {
+      valid = (text[i] & 0xC0) == 0x80;
+      code = code << 6 | (text[i] & 0x3F);
+    }
+    constexpr uint32_t smallest[] = {0, 0, 0x80, 0x800, 0x10000};
+    valid = valid && code >= smallest[size] && code <= 0x10FFFF &&
+            (code < 0xD800 || code > 0xDFFF);
+    out += valid ? text.substr(0, size) : "\xEF\xBF\xBD";
+    text.remove_prefix(valid ? size : 1);
+  }
+  return out;
+}
 
-  for (const auto &input_path : input_paths) {
-    auto bytes = read_file(input_path);
-    if (bytes.empty()) {
-      if (json_output) {
-        all_warnings.push_back("could not read " + input_path.string());
-      } else {
-        std::cerr << "Error: could not read " << input_path << "\n";
-      }
-      ++errors;
+/// With `as_json`, errors become warnings in the output and the exit code is 0.
+int run_info(const std::vector<fs::path> &paths, bool as_json) {
+  Json::Array patches, warnings;
+  bool failed = false;
+  auto error = [&](const std::string &json_text, const std::string &text) {
+    failed = true;
+    if (as_json)
+      warnings.push_back(json_text);
+    else
+      fail(text);
+  };
+
+  for (const fs::path &path : paths) {
+    const std::string file = path.filename().string();
+    const std::vector<uint8_t> data = read_file(path);
+    if (data.empty()) {
+      error("could not read " + path.string(),
+            "could not read " + quoted(path));
       continue;
     }
-
-    auto hint = format_from_string(extension_of(input_path));
-    auto stem = input_path.stem().string();
-    auto result = parse(bytes.data(), bytes.size(), hint, stem);
-
+    const ParseResult result = parse_file(data, path);
     if (!is_ok(result)) {
-      if (json_output) {
-        all_warnings.push_back(input_path.string() + ": " +
-                               get_error(result).message);
-      } else {
-        std::cerr << "Error: " << get_error(result).message << "\n";
-      }
-      ++errors;
+      const std::string &message = get_error(result).message;
+      error(path.string() + ": " + message, message);
       continue;
     }
-
-    const auto &ok = get_ok(result);
-    auto filename = input_path.filename().string();
-
-    for (const auto &w : ok.warnings) {
-      if (json_output) {
-        all_warnings.push_back(filename + ": " + w);
-      } else {
-        std::cerr << "Warning: " << w << "\n";
-      }
-    }
-
-    if (ok.patches.empty()) {
-      if (json_output) {
-        all_warnings.push_back(filename + ": no patches found");
-      } else {
-        std::cerr << "Error: no patches found in " << input_path << "\n";
-      }
-      ++errors;
-      continue;
-    }
-
-    if (json_output) {
-      for (const auto &patch : ok.patches)
-        all_patches.push_back(patch_to_json(patch, filename));
-    } else {
-      for (size_t i = 0; i < ok.patches.size(); ++i)
-        print_patch(ok.patches[i], ok.patches.size() > 1 ? i + 1 : 0);
-    }
+    const auto &[found, file_warnings] = get_ok(result);
+    for (const std::string &warning : file_warnings)
+      if (as_json)
+        warnings.push_back(file + ": " + warning);
+      else
+        std::cerr << "Warning: " << warning << "\n";
+    if (found.empty())
+      error(file + ": no patches found", "no patches found in " + quoted(path));
+    for (size_t i = 0; i < found.size(); ++i)
+      if (as_json)
+        patches.push_back(to_json(found[i], file));
+      else
+        print_patch(found[i],
+                    found.size() > 1 ? " #" + std::to_string(i + 1) : "");
   }
 
-  if (json_output) {
-    json out;
-    out["patches"] = all_patches;
-    out["warnings"] = all_warnings;
-    std::cout << out.dump() << "\n";
-    return 0; // Always succeed for JSON (errors reported in warnings)
-  }
-
-  return errors > 0 ? 1 : 0;
+  if (!as_json)
+    return failed;
+  const Json out = Json::Object{{"patches", std::move(patches)},
+                                {"warnings", std::move(warnings)}};
+  std::cout << valid_utf8(out.dump(false)) << "\n";
+  return 0;
 }
 
-int cmd_convert(const fs::path &input_path, const fs::path &output_path,
-                const std::string &force_format) {
-  auto bytes = read_file(input_path);
-  if (bytes.empty()) {
-    std::cerr << "Error: could not read " << input_path << "\n";
-    return 1;
-  }
+// ---- convert ----
 
-  auto in_hint = format_from_string(extension_of(input_path));
-  auto stem = input_path.stem().string();
-  auto result = parse(bytes.data(), bytes.size(), in_hint, stem);
+/// File name for a patch: characters no file system takes are replaced, and a
+/// name already in `used` gets a number.
+std::string unique_file_stem(const Patch &patch, size_t number,
+                             std::set<std::string> &used) {
+  constexpr std::string_view reserved = "<>:\"/\\|?*";
+  std::string stem = patch.name;
+  std::replace_if(
+      stem.begin(), stem.end(),
+      [&](char c) {
+        return static_cast<unsigned char>(c) < 0x20 ||
+               reserved.find(c) != reserved.npos;
+      },
+      '_');
+  if (stem.find_first_not_of(". ") == stem.npos)
+    stem = std::to_string(number);
+  // Compared in lower case, since the file system may ignore case.
+  std::string unique = stem;
+  for (int n = 2; !used.insert(lower(unique)).second; ++n)
+    unique = stem + "_" + std::to_string(n);
+  return unique;
+}
 
-  if (!is_ok(result)) {
-    std::cerr << "Error: " << get_error(result).message << "\n";
-    return 1;
-  }
+/// Several patches go to a folder with the name of the output file.
+int convert_all(const std::vector<Patch> &patches, Format format,
+                const fs::path &output) {
+  const fs::path folder = output.parent_path() / output.stem();
+  std::error_code error;
+  fs::create_directories(folder, error);
+  if (error || !fs::is_directory(folder))
+    return fail("could not create output directory " + quoted(folder) +
+                (error ? ": " + error.message() : ""));
 
-  const auto &ok = get_ok(result);
-  for (const auto &w : ok.warnings)
-    std::cerr << "Warning: " << w << "\n";
-
-  if (ok.patches.empty()) {
-    std::cerr << "Error: no patches found\n";
-    return 1;
-  }
-
-  std::string out_ext_str =
-      force_format.empty() ? extension_of(output_path) : force_format;
-  auto out_format = format_from_string(out_ext_str);
-
-  if (!out_format) {
-    std::cerr << "Error: unknown output format '" << out_ext_str << "'\n";
-    return 1;
-  }
-
-  // For multi-patch inputs, use the output path (minus extension) as a
-  // directory and write each patch as a separate file inside it.
-  if (ok.patches.size() > 1) {
-    auto ext = output_path.extension().string();
-    // e.g. -o ./sample/output.fui  →  directory = ./sample/output/
-    auto out_dir = output_path.parent_path() / output_path.stem();
-    std::error_code ec;
-    fs::create_directories(out_dir, ec);
-    if (ec || !fs::is_directory(out_dir)) {
-      std::cerr << "Error: could not create output directory " << out_dir
-                << (ec ? ": " + ec.message() : "") << "\n";
-      return 1;
+  int exit_code = 0;
+  std::set<std::string> used;
+  for (size_t i = 0; i < patches.size(); ++i) {
+    const SerializeResult result = serialize(format, patches[i]);
+    if (!is_ok(result)) {
+      exit_code = fail("patch " + std::to_string(i + 1) + ": " +
+                       get_error(result).message);
+      continue;
     }
-
-    int errors = 0;
-    for (size_t i = 0; i < ok.patches.size(); ++i) {
-      auto ser = serialize(*out_format, ok.patches[i]);
-      if (!is_ok(ser)) {
-        std::cerr << "Error serializing patch " << (i + 1) << ": "
-                  << get_error(ser).message << "\n";
-        ++errors;
-        continue;
-      }
-      std::string file_stem = ok.patches[i].name;
-      if (file_stem.empty())
-        file_stem = std::to_string(i + 1);
-      auto named_path = out_dir / (file_stem + ext);
-      if (!write_file(named_path, get_ok(ser))) {
-        std::cerr << "Error writing " << named_path << "\n";
-        ++errors;
-      } else {
-        std::cout << named_path.string() << "\n";
-      }
-    }
-    return errors > 0 ? 1 : 0;
+    const fs::path path = folder / (unique_file_stem(patches[i], i + 1, used) +
+                                    output.extension().string());
+    if (write_file(path, get_ok(result)))
+      std::cout << path.string() << "\n";
+    else
+      exit_code = fail("could not write " + quoted(path));
   }
+  return exit_code;
+}
 
-  auto ser = serialize(*out_format, ok.patches[0]);
-  if (!is_ok(ser)) {
-    std::cerr << "Error: " << get_error(ser).message << "\n";
-    return 1;
-  }
+int run_convert(const fs::path &input, const fs::path &output,
+                std::string format_name) {
+  const std::vector<uint8_t> data = read_file(input);
+  if (data.empty())
+    return fail("could not read " + quoted(input));
+  const ParseResult parsed = parse_file(data, input);
+  if (!is_ok(parsed))
+    return fail(get_error(parsed).message);
+  const auto &[patches, warnings] = get_ok(parsed);
+  for (const std::string &warning : warnings)
+    std::cerr << "Warning: " << warning << "\n";
+  if (patches.empty())
+    return fail("no patches found");
 
-  if (!write_file(output_path, get_ok(ser))) {
-    std::cerr << "Error: could not write " << output_path << "\n";
-    return 1;
-  }
+  if (format_name.empty())
+    format_name = output.extension().string();
+  const auto format = format_from_string(format_name);
+  if (!format)
+    return fail("unknown output format '" + format_name + "'");
+  if (patches.size() > 1)
+    return convert_all(patches, *format, output);
 
-  std::cout << output_path.filename().string() << "\n";
+  const SerializeResult result = serialize(*format, patches[0]);
+  if (!is_ok(result))
+    return fail(get_error(result).message);
+  if (!write_file(output, get_ok(result)))
+    return fail("could not write " + quoted(output));
+  std::cout << output.filename().string() << "\n";
   return 0;
 }
 
 } // namespace
 
 int main(int argc, char *argv[]) {
-  if (argc < 2) {
-    print_usage(argv[0]);
-    return 1;
-  }
+  const std::string program = argv[0];
+  std::vector<std::string> args(argv + std::min(argc, 2), argv + argc);
+  const std::string command = argc > 1 ? argv[1] : "";
 
-  std::string command = argv[1];
-
-  if (command == "formats") {
-    return cmd_formats();
-  }
+  if (command == "formats")
+    return run_formats();
 
   if (command == "info") {
-    bool json_output = false;
-    std::vector<fs::path> input_paths;
-    for (int i = 2; i < argc; ++i) {
-      if (std::strcmp(argv[i], "--json") == 0) {
-        json_output = true;
-      } else {
-        input_paths.emplace_back(argv[i]);
-      }
-    }
-    if (input_paths.empty()) {
-      std::cerr << "Usage: " << argv[0] << " info [--json] <input> [<input2> ...]\n";
+    const bool as_json = std::erase(args, "--json") > 0;
+    if (args.empty()) {
+      std::cerr << "Usage: " << program << kInfoUsage;
       return 1;
     }
-    return cmd_info(input_paths, json_output);
+    return run_info({args.begin(), args.end()}, as_json);
   }
 
   if (command == "convert") {
-    if (argc < 3) {
-      std::cerr << "Usage: " << argv[0]
-                << " convert <input> -o <output> [-f <format>]\n";
+    if (args.empty()) {
+      std::cerr << "Usage: " << program << kConvertUsage;
       return 1;
     }
-
-    fs::path input_path = argv[2];
-    fs::path output_path;
-    std::string force_format;
-
-    for (int i = 3; i < argc; ++i) {
-      if (std::strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
-        output_path = argv[++i];
-      } else if (std::strcmp(argv[i], "-f") == 0 && i + 1 < argc) {
-        force_format = argv[++i];
-      }
-    }
-
-    if (output_path.empty()) {
-      std::cerr << "Error: -o <output> is required\n";
-      return 1;
-    }
-
-    return cmd_convert(input_path, output_path, force_format);
+    std::string output, format;
+    for (size_t i = 1; i + 1 < args.size(); ++i)
+      if (args[i] == "-o")
+        output = args[++i];
+      else if (args[i] == "-f")
+        format = args[++i];
+    if (output.empty())
+      return fail("-o <output> is required");
+    return run_convert(args[0], output, format);
   }
 
-  print_usage(argv[0]);
-  return 1;
+  return usage(program);
 }

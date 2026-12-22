@@ -1,6 +1,7 @@
 #pragma once
 
 #include "patch.hpp"
+#include <cstdint>
 #include <string>
 #include <variant>
 #include <vector>
@@ -28,42 +29,18 @@ using SerializeResult = std::variant<std::vector<uint8_t>, Error>;
 /// Result of a text serialize operation (for text-based formats).
 using SerializeTextResult = std::variant<std::string, Error>;
 
-// Helper functions
-
-inline bool is_ok(const ParseResult &r) {
-  return std::holds_alternative<ParseOk>(r);
+/// True for the first alternative of a result.
+template <class T> bool is_ok(const std::variant<T, Error> &result) {
+  return result.index() == 0;
 }
 
-inline bool is_ok(const SerializeResult &r) {
-  return std::holds_alternative<std::vector<uint8_t>>(r);
+template <class T> const T &get_ok(const std::variant<T, Error> &result) {
+  return std::get<0>(result);
 }
 
-inline bool is_ok(const SerializeTextResult &r) {
-  return std::holds_alternative<std::string>(r);
-}
-
-inline const ParseOk &get_ok(const ParseResult &r) {
-  return std::get<ParseOk>(r);
-}
-
-inline const std::vector<uint8_t> &get_ok(const SerializeResult &r) {
-  return std::get<std::vector<uint8_t>>(r);
-}
-
-inline const std::string &get_ok(const SerializeTextResult &r) {
-  return std::get<std::string>(r);
-}
-
-inline const Error &get_error(const ParseResult &r) {
-  return std::get<Error>(r);
-}
-
-inline const Error &get_error(const SerializeResult &r) {
-  return std::get<Error>(r);
-}
-
-inline const Error &get_error(const SerializeTextResult &r) {
-  return std::get<Error>(r);
+template <class T>
+const Error &get_error(const std::variant<T, Error> &result) {
+  return std::get<1>(result);
 }
 
 } // namespace ym2612_format

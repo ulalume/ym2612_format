@@ -1,259 +1,250 @@
-#include "ym2612_format/gin.hpp"
+// GIN, a patch as JSON, and GINPKG, a ZIP archive with a patch and its history.
+//
+// GIN leaves out what belongs to playback: DAC, LFO switch and rate, speakers,
+// and the operators' key-on switches. Files that hold them are read without.
+#include "fields.hpp"
+#include "formats.hpp"
+#include "json.hpp"
+#include "macros.hpp"
 
-#include "json_minimal.hpp"
-#include <string>
+#include <miniz.h>
 
-namespace ym2612_format::gin {
+#include <memory>
+#include <optional>
+#include <stdexcept>
 
-FormatInfo info() { return {Format::Gin, "GIN (JSON)", "gin", true, true, false}; }
+namespace ym2612_format {
 
 namespace {
 
-using Json = json_minimal::Value;
+constexpr struct {
+  const char *key;
+  uint8_t Operator::*value;
+} kOperatorKeys[] = {
+    {"attack_rate", &Operator::ar},
+    {"decay_rate", &Operator::dr},
+    {"sustain_rate", &Operator::sr},
+    {"release_rate", &Operator::rr},
+    {"sustain_level", &Operator::sl},
+    {"total_level", &Operator::tl},
+    {"key_scale", &Operator::ks},
+    {"multiple", &Operator::ml},
+    {"detune", &Operator::dt},
+    {"ssg_type_envelope_control", &Operator::ssg},
+};
 
-Operator op_from_json(const Json &j) {
+/// Optional parts of a macro; absent when they have the default value.
+constexpr struct {
+  const char *key;
+  uint8_t Macro::*value;
+} kMacroKeys[] = {
+    {"loop", &Macro::loop},
+    {"release", &Macro::release},
+    {"speed", &Macro::speed},
+    {"delay", &Macro::delay},
+};
+
+uint8_t byte(const Json &json) { return uint8_t(json.integer(0, 255)); }
+
+Operator read_operator(const Json &json) {
   Operator op;
-  op.ar = j.at("attack_rate").get_uint8();
-  op.dr = j.at("decay_rate").get_uint8();
-  op.sr = j.at("sustain_rate").get_uint8();
-  op.rr = j.at("release_rate").get_uint8();
-  op.sl = j.at("sustain_level").get_uint8();
-  op.tl = j.at("total_level").get_uint8();
-  op.ks = j.at("key_scale").get_uint8();
-  op.ml = j.at("multiple").get_uint8();
-  op.dt = j.at("detune").get_uint8();
-  op.ssg = j.at("ssg_type_envelope_control").get_uint8();
-  op.ssg_enable = j.at("ssg_enable").get_bool();
-  op.am = j.at("amplitude_modulation_enable").get_bool();
+  for (auto [key, value] : kOperatorKeys)
+    op.*value = byte(json.at(key));
+  op.ssg_enable = json.at("ssg_enable").boolean();
+  op.am = json.at("amplitude_modulation_enable").boolean();
   return op;
 }
 
-Json op_to_json(const Operator &op) {
-  Json j = Json::object();
-  j["attack_rate"] = Json(static_cast<int>(op.ar));
-  j["decay_rate"] = Json(static_cast<int>(op.dr));
-  j["sustain_rate"] = Json(static_cast<int>(op.sr));
-  j["release_rate"] = Json(static_cast<int>(op.rr));
-  j["sustain_level"] = Json(static_cast<int>(op.sl));
-  j["total_level"] = Json(static_cast<int>(op.tl));
-  j["key_scale"] = Json(static_cast<int>(op.ks));
-  j["multiple"] = Json(static_cast<int>(op.ml));
-  j["detune"] = Json(static_cast<int>(op.dt));
-  j["ssg_type_envelope_control"] = Json(static_cast<int>(op.ssg));
-  j["ssg_enable"] = Json(op.ssg_enable);
-  j["amplitude_modulation_enable"] = Json(op.am);
-  return j;
+Json write_operator(const Operator &op) {
+  Json::Object json;
+  for (auto [key, value] : kOperatorKeys)
+    json[key] = op.*value;
+  json["ssg_enable"] = op.ssg_enable;
+  json["amplitude_modulation_enable"] = op.am;
+  return json;
 }
 
-// ---- Macro JSON support ----
-
-Json macro_to_json(const Macro &m) {
-  Json j = Json::object();
-  Json vals = Json::array();
-  for (auto v : m.values) vals.push_back(Json(static_cast<int64_t>(v)));
-  j["values"] = std::move(vals);
-  if (m.loop != 255) j["loop"] = Json(static_cast<int>(m.loop));
-  if (m.release != 255) j["release"] = Json(static_cast<int>(m.release));
-  if (m.speed != 1) j["speed"] = Json(static_cast<int>(m.speed));
-  if (m.delay != 0) j["delay"] = Json(static_cast<int>(m.delay));
-  if (m.type != MacroType::Sequence)
-    j["type"] = Json(static_cast<int>(static_cast<uint8_t>(m.type)));
-  return j;
+Macro read_macro(const Json &json) {
+  Macro macro;
+  for (const Json &value : json.at("values").array())
+    macro.values.push_back(value.integer(INT32_MIN, INT32_MAX));
+  for (auto [key, value] : kMacroKeys)
+    if (auto *number = json.find(key))
+      macro.*value = byte(*number);
+  if (auto *type = json.find("type"))
+    macro.type = static_cast<MacroType>(type->integer(0, 2));
+  return macro;
 }
 
-Macro macro_from_json(const Json &j) {
-  Macro m;
-  m.values = j.at("values").get_int32_vec();
-  m.loop = j.contains("loop") ? j.at("loop").get_uint8() : 255;
-  m.release = j.contains("release") ? j.at("release").get_uint8() : 255;
-  m.speed = j.contains("speed") ? j.at("speed").get_uint8() : 1;
-  m.delay = j.contains("delay") ? j.at("delay").get_uint8() : 0;
-  m.type = j.contains("type")
-      ? static_cast<MacroType>(j.at("type").get_uint8())
-      : MacroType::Sequence;
-  return m;
+Json write_macro(const Macro &macro) {
+  Json::Object json;
+  json["values"] = Json::Array(macro.values.begin(), macro.values.end());
+  for (auto [key, value] : kMacroKeys)
+    if (macro.*value != Macro{}.*value)
+      json[key] = macro.*value;
+  if (macro.type != MacroType::Sequence)
+    json["type"] = static_cast<int>(macro.type);
+  return json;
 }
 
-void write_macro_if(Json &obj, const char *key, const Macro &m) {
-  if (!m.empty()) obj[key] = macro_to_json(m);
+template <class Macros, size_t N>
+Macros read_macros(const Json &json, const MacroField<Macros> (&fields)[N]) {
+  Macros macros;
+  for (auto [name, member] : fields)
+    if (auto *macro = json.find(name))
+      macros.*member = read_macro(*macro);
+  return macros;
 }
 
-void read_macro_if(const Json &obj, const char *key, Macro &m) {
-  if (obj.contains(key)) m = macro_from_json(obj.at(key));
+template <class Macros, size_t N>
+Json write_macros(const Macros &macros, const MacroField<Macros> (&fields)[N]) {
+  Json::Object json;
+  for (auto [name, member] : fields)
+    if (!(macros.*member).empty())
+      json[name] = write_macro(macros.*member);
+  return json;
 }
 
-Json channel_macros_to_json(const ChannelMacros &cm) {
-  Json j = Json::object();
-  write_macro_if(j, "volume", cm.volume);
-  write_macro_if(j, "arpeggio", cm.arpeggio);
-  write_macro_if(j, "duty", cm.duty);
-  write_macro_if(j, "wave", cm.wave);
-  write_macro_if(j, "pitch", cm.pitch);
-  write_macro_if(j, "ex1", cm.ex1);
-  write_macro_if(j, "ex2", cm.ex2);
-  write_macro_if(j, "ex3", cm.ex3);
-  write_macro_if(j, "algorithm", cm.algorithm);
-  write_macro_if(j, "feedback", cm.feedback);
-  write_macro_if(j, "fms", cm.fms);
-  write_macro_if(j, "ams", cm.ams);
-  write_macro_if(j, "pan_left", cm.pan_left);
-  write_macro_if(j, "pan_right", cm.pan_right);
-  write_macro_if(j, "phase_reset", cm.phase_reset);
-  return j;
-}
+Patch read_patch(const Json &json, const std::string &fallback_name) {
+  Patch patch{.name = json.at("name").string()};
+  if (patch.name.empty())
+    patch.name = fallback_name;
+  const Json &channel = json.at("channel");
+  patch.ams = byte(channel.at("amplitude_modulation_sensitivity"));
+  patch.fms = byte(channel.at("frequency_modulation_sensitivity"));
+  const Json &instrument = json.at("instrument");
+  patch.feedback = byte(instrument.at("feedback"));
+  patch.algorithm = byte(instrument.at("algorithm"));
+  const Json::Array &operators = instrument.at("operators").array();
+  for (size_t i = 0; i < 4; ++i)
+    patch.operators[i] = read_operator(operators.at(i));
 
-ChannelMacros channel_macros_from_json(const Json &j) {
-  ChannelMacros cm;
-  read_macro_if(j, "volume", cm.volume);
-  read_macro_if(j, "arpeggio", cm.arpeggio);
-  read_macro_if(j, "duty", cm.duty);
-  read_macro_if(j, "wave", cm.wave);
-  read_macro_if(j, "pitch", cm.pitch);
-  read_macro_if(j, "ex1", cm.ex1);
-  read_macro_if(j, "ex2", cm.ex2);
-  read_macro_if(j, "ex3", cm.ex3);
-  read_macro_if(j, "algorithm", cm.algorithm);
-  read_macro_if(j, "feedback", cm.feedback);
-  read_macro_if(j, "fms", cm.fms);
-  read_macro_if(j, "ams", cm.ams);
-  read_macro_if(j, "pan_left", cm.pan_left);
-  read_macro_if(j, "pan_right", cm.pan_right);
-  read_macro_if(j, "phase_reset", cm.phase_reset);
-  return cm;
-}
-
-Json op_macros_to_json(const OperatorMacros &om) {
-  Json j = Json::object();
-  write_macro_if(j, "tl", om.tl);
-  write_macro_if(j, "ar", om.ar);
-  write_macro_if(j, "dr", om.dr);
-  write_macro_if(j, "d2r", om.d2r);
-  write_macro_if(j, "rr", om.rr);
-  write_macro_if(j, "sl", om.sl);
-  write_macro_if(j, "dt", om.dt);
-  write_macro_if(j, "ml", om.ml);
-  write_macro_if(j, "rs", om.rs);
-  write_macro_if(j, "ssg", om.ssg);
-  write_macro_if(j, "am", om.am);
-  return j;
-}
-
-OperatorMacros op_macros_from_json(const Json &j) {
-  OperatorMacros om;
-  read_macro_if(j, "tl", om.tl);
-  read_macro_if(j, "ar", om.ar);
-  read_macro_if(j, "dr", om.dr);
-  read_macro_if(j, "d2r", om.d2r);
-  read_macro_if(j, "rr", om.rr);
-  read_macro_if(j, "sl", om.sl);
-  read_macro_if(j, "dt", om.dt);
-  read_macro_if(j, "ml", om.ml);
-  read_macro_if(j, "rs", om.rs);
-  read_macro_if(j, "ssg", om.ssg);
-  read_macro_if(j, "am", om.am);
-  return om;
+  if (auto *macros = json.find("macros")) {
+    if (auto *channel_macros = macros->find("channel"))
+      patch.macros = read_macros(*channel_macros, kChannelMacros);
+    if (auto *list = macros->find("operators"))
+      for (size_t i = 0; i < std::min<size_t>(4, list->array().size()); ++i)
+        patch.operator_macros[i] =
+            read_macros(list->array()[i], kOperatorMacros);
+  }
+  return patch;
 }
 
 } // namespace
 
-ParseResult parse(const uint8_t *data, size_t size, const std::string &name) {
-  if (!data || size == 0)
-    return Error{"Empty data"};
-
+ParseResult parse_gin(const Source &in) {
   try {
-    auto j = Json::parse(data, size);
-
-    Patch patch;
-    patch.name = j.at("name").get_string();
-
-    // The DAC and LFO switches, the LFO's frequency, the speakers and each
-    // operator's enable are not read: see gin.hpp.
-
-    // Channel
-    const auto &ch = j.at("channel");
-    patch.ams =
-        ch.at("amplitude_modulation_sensitivity").get_uint8();
-    patch.fms =
-        ch.at("frequency_modulation_sensitivity").get_uint8();
-
-    // Instrument
-    const auto &inst = j.at("instrument");
-    patch.feedback = inst.at("feedback").get_uint8();
-    patch.algorithm = inst.at("algorithm").get_uint8();
-    const auto &ops = inst.at("operators");
-    for (size_t i = 0; i < 4; ++i)
-      patch.operators[i] = op_from_json(ops[i]);
-
-    // Macros (optional — missing = no macros, backward compatible)
-    if (j.contains("macros")) {
-      const auto &mc = j.at("macros");
-      if (mc.contains("channel"))
-        patch.macros = channel_macros_from_json(mc.at("channel"));
-      if (mc.contains("operators")) {
-        const auto &ops_macros = mc.at("operators");
-        for (size_t i = 0; i < 4 && i < ops_macros.size(); ++i)
-          patch.operator_macros[i] = op_macros_from_json(ops_macros[i]);
-      }
-    }
-
-    if (patch.name.empty() && !name.empty())
-      patch.name = name;
-
-    return ParseOk{{patch}, {}};
+    return ParseOk{{read_patch(Json::parse(as_text(in.data)), in.name)}, {}};
   } catch (const std::exception &e) {
     return Error{std::string("JSON parse error: ") + e.what()};
   }
 }
 
-SerializeResult serialize(const Patch &patch) {
-  try {
-    Json ops = Json::array();
-    for (const auto &op : patch.operators)
-      ops.push_back(op_to_json(op));
+Bytes write_gin(const Patch &patch) {
+  Json::Array operators, operator_macros;
+  for (const Operator &op : patch.operators)
+    operators.push_back(write_operator(op));
 
-    Json inst = Json::object();
-    inst["feedback"] = Json(static_cast<int>(patch.feedback));
-    inst["algorithm"] = Json(static_cast<int>(patch.algorithm));
-    inst["operators"] = std::move(ops);
-
-    Json ch = Json::object();
-    ch["amplitude_modulation_sensitivity"] = Json(static_cast<int>(patch.ams));
-    ch["frequency_modulation_sensitivity"] = Json(static_cast<int>(patch.fms));
-
-    Json j = Json::object();
-    j["name"] = Json(patch.name);
-    j["channel"] = std::move(ch);
-    j["instrument"] = std::move(inst);
-
-    // Macros (only written when present, backward compatible)
-    if (patch.has_macros()) {
-      Json macros = Json::object();
-
-      auto ch_json = channel_macros_to_json(patch.macros);
-      if (!ch_json.empty())
-        macros["channel"] = std::move(ch_json);
-
-      // Operator macros: always write an array of 4 objects
-      bool any_op_macros = false;
-      for (const auto &om : patch.operator_macros) {
-        if (!om.empty()) { any_op_macros = true; break; }
-      }
-      if (any_op_macros) {
-        Json ops_arr = Json::array();
-        for (const auto &om : patch.operator_macros)
-          ops_arr.push_back(op_macros_to_json(om));
-        macros["operators"] = std::move(ops_arr);
-      }
-
-      if (!macros.empty())
-        j["macros"] = std::move(macros);
-    }
-
-    std::string text = j.dump(2);
-    return std::vector<uint8_t>(text.begin(), text.end());
-  } catch (const std::exception &e) {
-    return Error{std::string("JSON serialize error: ") + e.what()};
+  Json::Object macros;
+  if (!patch.macros.empty())
+    macros["channel"] = write_macros(patch.macros, kChannelMacros);
+  bool any = false;
+  for (const OperatorMacros &om : patch.operator_macros) {
+    operator_macros.push_back(write_macros(om, kOperatorMacros));
+    any = any || !om.empty();
   }
+  if (any)
+    macros["operators"] = std::move(operator_macros);
+
+  Json::Object json = {
+      {"name", patch.name},
+      {"channel",
+       Json::Object{{"amplitude_modulation_sensitivity", patch.ams},
+                    {"frequency_modulation_sensitivity", patch.fms}}},
+      {"instrument", Json::Object{{"feedback", patch.feedback},
+                                  {"algorithm", patch.algorithm},
+                                  {"operators", std::move(operators)}}},
+  };
+  if (!macros.empty())
+    json["macros"] = std::move(macros);
+  const std::string text = Json(std::move(json)).dump(true);
+  return {text.begin(), text.end()};
 }
 
-} // namespace ym2612_format::gin
+// ---- GINPKG ----
+// current.gin is the patch. history.json names the older versions, each in
+// <uuid>.gin, with their timestamps.
+
+ParseResult parse_ginpkg(const Source &in) {
+  mz_zip_archive archive{};
+  if (!mz_zip_reader_init_mem(&archive, in.data.data(), in.data.size(), 0))
+    return Error{"Failed to open GINPKG as ZIP"};
+  std::unique_ptr<mz_zip_archive, void (*)(mz_zip_archive *)> close(
+      &archive, [](mz_zip_archive *a) { mz_zip_reader_end(a); });
+
+  auto read_entry = [&](const std::string &name) -> std::optional<Bytes> {
+    size_t size = 0;
+    auto *data = static_cast<uint8_t *>(
+        mz_zip_reader_extract_file_to_heap(&archive, name.c_str(), &size, 0));
+    if (!data)
+      return std::nullopt;
+    Bytes bytes(data, data + size);
+    mz_free(data);
+    return bytes;
+  };
+
+  std::vector<Patch> patches;
+  auto add = [&](const Bytes &data, std::string timestamp) {
+    ParseResult result = parse_gin({data, in.name, in.chosen});
+    if (is_ok(result)) {
+      // The timestamp becomes part of file names.
+      std::replace(timestamp.begin(), timestamp.end(), ':', '-');
+      patches.push_back(get_ok(result).patches[0]);
+      patches.back().name += "_" + timestamp;
+    }
+    return result;
+  };
+
+  auto current = read_entry("current.gin");
+  if (!current)
+    return Error{"GINPKG missing current.gin"};
+
+  std::vector<std::string> warnings;
+  std::string current_timestamp = "current";
+  std::vector<std::pair<std::string, std::string>> versions; // uuid, timestamp
+  if (auto history = read_entry("history.json")) {
+    auto text = [](const Json *json, const char *key) {
+      auto *value = json ? json->find(key) : nullptr;
+      return value ? value->string() : std::string{};
+    };
+    try {
+      const Json json = Json::parse(as_text(*history));
+      if (auto timestamp = text(json.find("current"), "timestamp");
+          !timestamp.empty())
+        current_timestamp = timestamp;
+      if (auto *list = json.find("versions"))
+        for (const Json &version : list->array())
+          versions.emplace_back(text(&version, "uuid"),
+                                text(&version, "timestamp"));
+    } catch (const std::exception &e) {
+      warnings.push_back(std::string("Failed to parse history.json: ") +
+                         e.what());
+    }
+  }
+
+  auto result = add(*current, current_timestamp);
+  if (!is_ok(result))
+    return Error{"Failed to parse current.gin: " + get_error(result).message};
+  for (const auto &[uuid, timestamp] : versions) {
+    if (uuid.empty() || timestamp.empty())
+      continue;
+    auto snapshot = read_entry(uuid + ".gin");
+    if (!snapshot)
+      warnings.push_back("Missing snapshot " + uuid + ".gin");
+    else if (!is_ok(add(*snapshot, timestamp)))
+      warnings.push_back("Failed to parse snapshot " + uuid + ".gin");
+  }
+  return ParseOk{std::move(patches), std::move(warnings)};
+}
+
+} // namespace ym2612_format

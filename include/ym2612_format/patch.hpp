@@ -17,11 +17,11 @@ struct Operator {
   uint8_t tl = 0;  ///< Total level (0-127)
   uint8_t ks = 0;  ///< Key scale / RS (0-3)
   uint8_t ml = 0;  ///< Multiple (0-15)
-  uint8_t dt = 0;  ///< Detune — hardware register encoding (0-7)
+  uint8_t dt = 0;  ///< Detune as in the register (0-7)
   uint8_t ssg = 0; ///< SSG-EG waveform (0-7)
   bool ssg_enable = false;
-  bool am = false;     ///< Amplitude modulation enable
-  bool enable = true;  ///< Operator key-on enable
+  bool am = false;    ///< Amplitude modulation enable
+  bool enable = true; ///< Operator key-on enable
 
   bool operator==(const Operator &) const = default;
 };
@@ -48,53 +48,53 @@ struct Macro {
   bool operator==(const Macro &) const = default;
 };
 
-/// Channel-level macros (FINS MA block codes 0-14).
+/// Macros of the channel.
 struct ChannelMacros {
-  Macro volume;      ///< Code 0
-  Macro arpeggio;    ///< Code 1
-  Macro duty;        ///< Code 2
-  Macro wave;        ///< Code 3
-  Macro pitch;       ///< Code 4
-  Macro ex1;         ///< Code 5
-  Macro ex2;         ///< Code 6
-  Macro ex3;         ///< Code 7
-  Macro algorithm;   ///< Code 8
-  Macro feedback;    ///< Code 9
-  Macro fms;         ///< Code 10
-  Macro ams;         ///< Code 11
-  Macro pan_left;    ///< Code 12
-  Macro pan_right;   ///< Code 13
-  Macro phase_reset; ///< Code 14
+  Macro volume;
+  Macro arpeggio;
+  Macro duty;
+  Macro wave;
+  Macro pitch;
+  Macro ex1;
+  Macro ex2;
+  Macro ex3;
+  Macro algorithm;
+  Macro feedback;
+  Macro fms;
+  Macro ams;
+  Macro pan_left;
+  Macro pan_right;
+  Macro phase_reset;
 
   bool empty() const {
-    return volume.empty() && arpeggio.empty() && duty.empty() &&
-           wave.empty() && pitch.empty() && ex1.empty() && ex2.empty() &&
-           ex3.empty() && algorithm.empty() && feedback.empty() &&
-           fms.empty() && ams.empty() && pan_left.empty() &&
-           pan_right.empty() && phase_reset.empty();
+    return volume.empty() && arpeggio.empty() && duty.empty() && wave.empty() &&
+           pitch.empty() && ex1.empty() && ex2.empty() && ex3.empty() &&
+           algorithm.empty() && feedback.empty() && fms.empty() &&
+           ams.empty() && pan_left.empty() && pan_right.empty() &&
+           phase_reset.empty();
   }
 
   bool operator==(const ChannelMacros &) const = default;
 };
 
-/// Per-operator macros (FINS O1-O4 block codes 0-10).
+/// Macros of an operator.
 struct OperatorMacros {
-  Macro tl;  ///< Code 0
-  Macro ar;  ///< Code 1
-  Macro dr;  ///< Code 2
-  Macro d2r; ///< Code 3
-  Macro rr;  ///< Code 4
-  Macro sl;  ///< Code 5
-  Macro dt;  ///< Code 6
-  Macro ml;  ///< Code 7
-  Macro rs;  ///< Code 8
-  Macro ssg; ///< Code 9
-  Macro am;  ///< Code 10
+  Macro tl;
+  Macro ar;
+  Macro dr;
+  Macro d2r;
+  Macro rr;
+  Macro sl;
+  Macro dt;
+  Macro ml;
+  Macro rs;
+  Macro ssg;
+  Macro am;
 
   bool empty() const {
     return tl.empty() && ar.empty() && dr.empty() && d2r.empty() &&
-           rr.empty() && sl.empty() && dt.empty() && ml.empty() &&
-           rs.empty() && ssg.empty() && am.empty();
+           rr.empty() && sl.empty() && dt.empty() && ml.empty() && rs.empty() &&
+           ssg.empty() && am.empty();
   }
 
   bool operator==(const OperatorMacros &) const = default;
@@ -120,8 +120,7 @@ struct Patch {
   uint8_t feedback = 0;  ///< Feedback (0-7)
   std::array<Operator, 4> operators{};
 
-  // Macro data (empty by default — formats that lack macros leave these empty)
-  ChannelMacros macros;
+  ChannelMacros macros{};
   std::array<OperatorMacros, 4> operator_macros{};
 
   /// True if any macro data is present.
