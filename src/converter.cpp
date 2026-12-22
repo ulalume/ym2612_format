@@ -4,11 +4,8 @@
 #include "formats.hpp"
 #include "text.hpp"
 
-#include "ym2612_format/ctrmml.hpp"
 #include "ym2612_format/gin.hpp"
 #include "ym2612_format/ginpkg.hpp"
-#include "ym2612_format/opm.hpp"
-#include "ym2612_format/rym2612.hpp"
 
 namespace ym2612_format {
 
@@ -53,12 +50,10 @@ const std::vector<Entry> &entries() {
       entry(Format::Gin, "GIN (JSON)", "gin", read<gin::parse>,
             write<gin::serialize>),
       entry(Format::Ginpkg, "GINPKG (ZIP)", "ginpkg", read<ginpkg::parse>),
-      entry(Format::Rym2612, "RYM2612 Preset", "rym2612", read<rym2612::parse>),
-      entry(Format::Mml, "ctrmml", "mml", read<ctrmml::parse>,
-            write<ctrmml::serialize>, kText),
+      entry(Format::Rym2612, "RYM2612 Preset", "rym2612", parse_rym2612),
+      entry(Format::Mml, "ctrmml", "mml", parse_mml, write_mml, kText),
       entry(Format::Fur, "Furnace Module", "fur", parse_fur),
-      entry(Format::Opm, "VOPM/MiOPMdrv", "opm", read<opm::parse>, nullptr,
-            kText),
+      entry(Format::Opm, "VOPM/MiOPMdrv", "opm", parse_opm, nullptr, kText),
       entry(Format::Ins, "MVS Tracker MD", "ins", parse_ins),
       entry(Format::Tfi, "TFM Music Maker", "tfi", parse_tfi, write_tfi),
       entry(Format::Vgi, "VGM Music Maker", "vgi", parse_vgi, write_vgi),

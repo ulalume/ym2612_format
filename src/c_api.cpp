@@ -1,7 +1,6 @@
 #include "ym2612_format/c_api.h"
 
 #include "ym2612_format/converter.hpp"
-#include "ym2612_format/ctrmml.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -178,7 +177,7 @@ char *ym2612_parse_json(const uint8_t *data, size_t size, const char *name,
       out += ",\"has_macros\":";
       out += patch.has_macros() ? "true" : "false";
       out += ",\"mml\":";
-      auto mml = ctrmml::serialize_text(patch);
+      auto mml = serialize_text(Format::Mml, patch);
       if (is_ok(mml))
         json_string(out, get_ok(mml));
       else
