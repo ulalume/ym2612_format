@@ -35,25 +35,20 @@ endif()
 # --- Library ---
 add_library(ym2612_format STATIC
   src/c_api.cpp
+  src/converter.cpp
+  src/ctrmml.cpp
   src/dmf.cpp
   src/dmp.cpp
+  src/fields.cpp
   src/fui.cpp
   src/fur.cpp
   src/gin.cpp
   src/ginpkg.cpp
-  src/rym2612.cpp
-  src/ctrmml.cpp
   src/opm.cpp
-  src/tfi.cpp
-  src/vgi.cpp
-  src/eif.cpp
-  src/spat.cpp
-  src/tyi.cpp
-  src/y12.cpp
-  src/dat.cpp
-  src/ins.cpp
+  src/register_dumps.cpp
+  src/rym2612.cpp
+  src/tfi_vgi.cpp
   src/vgm.cpp
-  src/converter.cpp
 )
 
 target_include_directories(ym2612_format PUBLIC

@@ -1,4 +1,4 @@
-#include "ym2612_format/ym2612_format.hpp"
+#include "ym2612_format/converter.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -173,7 +173,7 @@ int cmd_formats() {
 }
 
 std::string patch_mml_body(const Patch &patch) {
-  auto result = ctrmml::serialize_text(patch);
+  auto result = serialize_text(Format::Mml, patch);
   if (!is_ok(result))
     return {};
   const auto &mml = get_ok(result);
