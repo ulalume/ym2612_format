@@ -284,7 +284,6 @@ ParseResult parse(const uint8_t *data, size_t size,
       auto nums = parse_numbers(body);
       if (nums.size() < 5)
         continue;
-      int pan = nums[0];
       int fl  = nums[1];
       int con = nums[2];
       int ams = nums[3];
@@ -292,14 +291,8 @@ ParseResult parse(const uint8_t *data, size_t size,
       int slot = nums.size() > 5 ? nums[5] : 120;
       int ne  = nums.size() > 6 ? nums[6] : 0;
 
-      // PAN encoding on YM2151: bit7=L, bit6=R.  If the value doesn't
-      // enable either channel we still default to stereo on YM2612,
-      // which is the most useful behaviour for best-effort conversion.
-      bool l = (pan & 0x80) != 0;
-      bool r = (pan & 0x40) != 0;
-      if (!l && !r) { l = true; r = true; }
-      cur.patch.left = l;
-      cur.patch.right = r;
+      // PAN is not read: it is 64 for a centered instrument, which is not a
+      // register value.
 
       cur.patch.feedback = clamp_u8(fl, 0, 7);
       cur.patch.algorithm = clamp_u8(con, 0, 7);

@@ -13,6 +13,8 @@
  */
 #pragma once
 
+#include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -68,10 +70,14 @@ public:
   }
   int64_t get_int() const {
     if (type_ == Type::Int) return int_;
-    if (type_ == Type::Float) return static_cast<int64_t>(float_);
+    if (type_ == Type::Float)
+      return static_cast<int64_t>(std::clamp(float_, -9e18, 9e18));
     throw std::runtime_error("not a number");
   }
-  uint8_t get_uint8() const { return static_cast<uint8_t>(get_int()); }
+  /// Clamped to 0-max.
+  uint8_t get_uint8(int64_t max = 255) const {
+    return static_cast<uint8_t>(std::clamp<int64_t>(get_int(), 0, max));
+  }
   double get_float() const {
     if (type_ == Type::Float) return float_;
     if (type_ == Type::Int) return static_cast<double>(int_);
@@ -88,7 +94,8 @@ public:
     std::vector<int32_t> result;
     result.reserve(arr_.size());
     for (const auto &v : arr_)
-      result.push_back(static_cast<int32_t>(v.get_int()));
+      result.push_back(static_cast<int32_t>(
+          std::clamp<int64_t>(v.get_int(), INT32_MIN, INT32_MAX)));
     return result;
   }
 
@@ -251,6 +258,7 @@ private:
     const char *data_;
     size_t size_;
     size_t pos_ = 0;
+    int depth_ = 0; // open arrays and objects
 
     Parser(const char *data, size_t size) : data_(data), size_(size) {}
 
@@ -286,8 +294,15 @@ private:
       char c = peek();
       switch (c) {
         case '"': return parse_string_value();
-        case '{': return parse_object();
-        case '[': return parse_array();
+        case '{':
+        case '[': {
+          // The parser recurses, so nesting is limited by the stack.
+          if (++depth_ > 64)
+            throw std::runtime_error("nesting too deep");
+          Value v = c == '{' ? parse_object() : parse_array();
+          --depth_;
+          return v;
+        }
         case 't': case 'f': return parse_bool();
         case 'n': return parse_null();
         default:
@@ -300,6 +315,16 @@ private:
 
     Value parse_string_value() {
       return Value(parse_string());
+    }
+
+    unsigned parse_hex4() {
+      unsigned v = 0;
+      auto [end, error] = std::from_chars(
+          data_ + pos_, data_ + std::min(pos_ + 4, size_), v, 16);
+      if (error != std::errc{} || end != data_ + pos_ + 4)
+        throw std::runtime_error("invalid \\u escape");
+      pos_ += 4;
+      return v;
     }
 
     std::string parse_string() {
@@ -322,20 +347,25 @@ private:
             case 'b': s += '\b'; break;
             case 'f': s += '\f'; break;
             case 'u': {
-              // Parse 4 hex digits, store as UTF-8
-              if (pos_ + 4 > size_)
-                throw std::runtime_error("incomplete \\u escape");
-              char hex[5] = {data_[pos_], data_[pos_+1],
-                             data_[pos_+2], data_[pos_+3], 0};
-              pos_ += 4;
-              unsigned cp = static_cast<unsigned>(std::strtoul(hex, nullptr, 16));
+              unsigned cp = parse_hex4();
+              if (cp >= 0xD800 && cp < 0xDC00 && pos_ + 6 <= size_ &&
+                  data_[pos_] == '\\' && data_[pos_ + 1] == 'u') {
+                pos_ += 2; // the second half of a surrogate pair
+                cp = 0x10000 + ((cp - 0xD800) << 10) +
+                     ((parse_hex4() - 0xDC00) & 0x3FF);
+              }
               if (cp < 0x80) {
                 s += static_cast<char>(cp);
               } else if (cp < 0x800) {
                 s += static_cast<char>(0xC0 | (cp >> 6));
                 s += static_cast<char>(0x80 | (cp & 0x3F));
               } else {
-                s += static_cast<char>(0xE0 | (cp >> 12));
+                if (cp < 0x10000) {
+                  s += static_cast<char>(0xE0 | (cp >> 12));
+                } else {
+                  s += static_cast<char>(0xF0 | (cp >> 18));
+                  s += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+                }
                 s += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
                 s += static_cast<char>(0x80 | (cp & 0x3F));
               }

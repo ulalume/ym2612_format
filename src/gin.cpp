@@ -13,16 +13,16 @@ using Json = json_minimal::Value;
 
 Operator op_from_json(const Json &j) {
   Operator op;
-  op.ar = j.at("attack_rate").get_uint8();
-  op.dr = j.at("decay_rate").get_uint8();
-  op.sr = j.at("sustain_rate").get_uint8();
-  op.rr = j.at("release_rate").get_uint8();
-  op.sl = j.at("sustain_level").get_uint8();
-  op.tl = j.at("total_level").get_uint8();
-  op.ks = j.at("key_scale").get_uint8();
-  op.ml = j.at("multiple").get_uint8();
-  op.dt = j.at("detune").get_uint8();
-  op.ssg = j.at("ssg_type_envelope_control").get_uint8();
+  op.ar = j.at("attack_rate").get_uint8(31);
+  op.dr = j.at("decay_rate").get_uint8(31);
+  op.sr = j.at("sustain_rate").get_uint8(31);
+  op.rr = j.at("release_rate").get_uint8(15);
+  op.sl = j.at("sustain_level").get_uint8(15);
+  op.tl = j.at("total_level").get_uint8(127);
+  op.ks = j.at("key_scale").get_uint8(3);
+  op.ml = j.at("multiple").get_uint8(15);
+  op.dt = j.at("detune").get_uint8(7);
+  op.ssg = j.at("ssg_type_envelope_control").get_uint8(7);
   op.ssg_enable = j.at("ssg_enable").get_bool();
   op.am = j.at("amplitude_modulation_enable").get_bool();
   return op;
@@ -69,7 +69,7 @@ Macro macro_from_json(const Json &j) {
   m.speed = j.contains("speed") ? j.at("speed").get_uint8() : 1;
   m.delay = j.contains("delay") ? j.at("delay").get_uint8() : 0;
   m.type = j.contains("type")
-      ? static_cast<MacroType>(j.at("type").get_uint8())
+      ? static_cast<MacroType>(j.at("type").get_uint8(2))
       : MacroType::Sequence;
   return m;
 }
@@ -172,14 +172,14 @@ ParseResult parse(const uint8_t *data, size_t size, const std::string &name) {
     // Channel
     const auto &ch = j.at("channel");
     patch.ams =
-        ch.at("amplitude_modulation_sensitivity").get_uint8();
+        ch.at("amplitude_modulation_sensitivity").get_uint8(3);
     patch.fms =
-        ch.at("frequency_modulation_sensitivity").get_uint8();
+        ch.at("frequency_modulation_sensitivity").get_uint8(7);
 
     // Instrument
     const auto &inst = j.at("instrument");
-    patch.feedback = inst.at("feedback").get_uint8();
-    patch.algorithm = inst.at("algorithm").get_uint8();
+    patch.feedback = inst.at("feedback").get_uint8(7);
+    patch.algorithm = inst.at("algorithm").get_uint8(7);
     const auto &ops = inst.at("operators");
     for (size_t i = 0; i < 4; ++i)
       patch.operators[i] = op_from_json(ops[i]);

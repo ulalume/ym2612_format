@@ -69,12 +69,16 @@ T safe_convert(const std::string &str, T default_value = T{}) {
       return std::stoi(str);
     else if constexpr (std::is_same_v<T, float>)
       return std::stof(str);
-    else if constexpr (std::is_same_v<T, uint8_t>)
-      return static_cast<uint8_t>(std::clamp(std::stoi(str), 0, 255));
   } catch (...) {
     return default_value;
   }
   return default_value;
+}
+
+/// Integer value clamped to low-high; `low` when missing.
+uint8_t convert_range(const std::string &str, int low, int high) {
+  return static_cast<uint8_t>(
+      std::clamp(safe_convert<int>(str, low), low, high));
 }
 
 // Operator slot order for RYM2612 (same as megatoy convention).
@@ -109,19 +113,19 @@ ParseResult parse(const uint8_t *data, size_t size, const std::string &name) {
     patch.lfo_enable =
         safe_convert<int>(extract_xml_value(xml, "LFO_Enable")) != 0;
     patch.lfo_frequency =
-        safe_convert<uint8_t>(extract_xml_value(xml, "LFO_Speed"), 0);
+        convert_range(extract_xml_value(xml, "LFO_Speed"), 0, 7);
 
     // Channel
     patch.left = true;
     patch.right = true;
-    patch.ams = safe_convert<uint8_t>(extract_xml_value(xml, "AMS"), 0);
-    patch.fms = safe_convert<uint8_t>(extract_xml_value(xml, "FMS"), 0);
+    patch.ams = convert_range(extract_xml_value(xml, "AMS"), 0, 3);
+    patch.fms = convert_range(extract_xml_value(xml, "FMS"), 0, 7);
 
     // Instrument
     patch.algorithm =
-        safe_convert<uint8_t>(extract_xml_value(xml, "Algorithm"), 1) - 1;
+        convert_range(extract_xml_value(xml, "Algorithm"), 1, 8) - 1;
     patch.feedback =
-        safe_convert<uint8_t>(extract_xml_value(xml, "Feedback"), 0);
+        convert_range(extract_xml_value(xml, "Feedback"), 0, 7);
 
     for (int i = 1; i <= 4; ++i) {
       auto &op = patch.operators[op_slot_order[i - 1]];
@@ -129,19 +133,21 @@ ParseResult parse(const uint8_t *data, size_t size, const std::string &name) {
         return extract_xml_value(xml, "OP" + std::to_string(i) + suffix);
       };
 
-      op.ar = safe_convert<uint8_t>(p("AR"), 0);
-      op.dr = safe_convert<uint8_t>(p("D1R"), 0);
-      op.sr = safe_convert<uint8_t>(p("D2R"), 0);
-      op.rr = safe_convert<uint8_t>(p("RR"), 0);
-      op.sl = 15 - safe_convert<uint8_t>(p("D2L"), 0);
+      op.ar = convert_range(p("AR"), 0, 31);
+      op.dr = convert_range(p("D1R"), 0, 31);
+      op.sr = convert_range(p("D2R"), 0, 31);
+      op.rr = convert_range(p("RR"), 0, 15);
+      op.sl = 15 - convert_range(p("D2L"), 0, 15);
 
       // Total level with velocity adjustment
       float base_tl = safe_convert<float>(p("TL"), 0);
       float velocity = safe_convert<float>(p("Vel"), 0);
-      int final_tl = static_cast<int>(std::round(base_tl + velocity));
-      op.tl = static_cast<uint8_t>(127 - std::clamp(final_tl, 0, 127));
+      float level = std::round(base_tl + velocity);
+      if (!(level > 0)) // also NaN
+        level = 0;
+      op.tl = static_cast<uint8_t>(127 - std::min(level, 127.0f));
 
-      op.ks = safe_convert<uint8_t>(p("RS"), 0);
+      op.ks = convert_range(p("RS"), 0, 3);
       op.ml = convert_multiple(safe_convert<int>(p("MUL"), 0));
       op.dt = convert_detune(safe_convert<int>(p("DT"), 0));
 

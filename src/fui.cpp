@@ -258,13 +258,15 @@ void write_one_macro(std::vector<uint8_t> &out, uint8_t code,
                      const Macro &m) {
   if (m.empty())
     return;
+  // The length is one byte, and 255 as a loop or release point means none.
+  const size_t length = std::min<size_t>(m.values.size(), 255);
 
   uint8_t ws = macro_word_size(m);
   uint8_t type_byte = static_cast<uint8_t>((ws << 6) |
       (static_cast<uint8_t>(m.type) << 1));
 
   out.push_back(code);
-  out.push_back(static_cast<uint8_t>(m.values.size()));
+  out.push_back(static_cast<uint8_t>(length));
   out.push_back(m.loop);
   out.push_back(m.release);
   out.push_back(0); // mode
@@ -272,7 +274,8 @@ void write_one_macro(std::vector<uint8_t> &out, uint8_t code,
   out.push_back(m.delay);
   out.push_back(m.speed);
 
-  for (int32_t v : m.values) {
+  for (size_t i = 0; i < length; ++i) {
+    const int32_t v = m.values[i];
     switch (ws) {
     case 0:
       out.push_back(static_cast<uint8_t>(v));
@@ -508,7 +511,7 @@ ParseResult parse_old(const uint8_t *data, size_t size,
     op.tl = std::min<uint8_t>(total_level, 127);
     op.dt = detune_from_linear(detune_val);
     op.sr = std::min<uint8_t>(sustain_rate, 31);
-    op.ssg_enable = (ssg_env & 0x10) != 0;
+    op.ssg_enable = (ssg_env & 0x08) != 0;
     op.ssg = op.ssg_enable ? (ssg_env & 0x07) : 0;
     op.ks = key_scale & 0x03;
   }
@@ -556,7 +559,10 @@ SerializeResult serialize(const Patch &patch) {
 
   // NA feature (name)
   {
-    std::vector<uint8_t> name_block(patch.name.begin(), patch.name.end());
+    // A feature holds at most 65535 bytes.
+    std::vector<uint8_t> name_block(
+        patch.name.begin(),
+        patch.name.begin() + std::min<size_t>(patch.name.size(), 65534));
     name_block.push_back(0);
     const char code[2] = {'N', 'A'};
     write_feature(code, name_block);

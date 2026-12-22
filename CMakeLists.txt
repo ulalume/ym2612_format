@@ -14,7 +14,7 @@ include(FetchContent)
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 
-# miniz 3.1.1 amalgamation, vendored in third_party/miniz.
+# miniz 3.1.2 amalgamation, vendored in third_party/miniz.
 enable_language(C)
 add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC
@@ -89,6 +89,10 @@ if(YM2612_FORMAT_BUILD_TESTS)
   )
 
   add_test(NAME roundtrip_test COMMAND ym2612_format_test)
+
+  add_executable(ym2612_format_edge_cases_test test/edge_cases_test.cpp)
+  target_link_libraries(ym2612_format_edge_cases_test PRIVATE ym2612_format)
+  add_test(NAME edge_cases_test COMMAND ym2612_format_edge_cases_test)
 
   add_executable(ym2612_format_c_api_test test/c_api_test.cpp)
   target_link_libraries(ym2612_format_c_api_test PRIVATE ym2612_format)

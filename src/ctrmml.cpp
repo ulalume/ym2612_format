@@ -101,10 +101,11 @@ std::string pitch_macro_to_mml_nodes(const Macro &m) {
     // Find longest linear run from i (consecutive constant delta).
     // Do not extend past the loop boundary so | lands correctly.
     size_t run_end = i + 1;
-    if (i + 1 < vals.size()) {
-      int32_t delta = vals[i + 1] - vals[i];
+    if (i + 1 < vals.size() && (m.loop == 255 || i + 1 != m.loop)) {
+      auto step = [&](size_t n) { return int64_t{vals[n]} - vals[n - 1]; };
+      const int64_t delta = step(i + 1);
       size_t j = i + 2;
-      while (j < vals.size() && vals[j] - vals[j - 1] == delta) {
+      while (j < vals.size() && step(j) == delta) {
         if (m.loop != 255 && j == static_cast<size_t>(m.loop))
           break;
         ++j;
@@ -204,7 +205,7 @@ HeaderParse parse_header(const std::string &s) {
 
   // Parse remaining inline numbers
   while (*p) {
-    while (*p && std::isspace(static_cast<unsigned char>(*p))) ++p;
+    while (std::isspace(static_cast<unsigned char>(*p)) || *p == ',') ++p;
     if (!*p) break;
     long v = std::strtol(p, &end, 10);
     if (end == p) break;
@@ -333,7 +334,8 @@ ParseResult parse(const uint8_t *data, size_t size, const std::string &fallback_
     if (feedback_val < 0) feedback_val = 0;
 
     if (operator_rows.size() != 4) {
-      warnings.push_back("Instrument @" + std::to_string(operator_rows.size()) +
+      warnings.push_back("Instrument @" +
+                          std::to_string(header.instrument_number) +
                           " does not contain 4 operator rows, skipping");
       continue;
     }
@@ -388,6 +390,10 @@ SerializeTextResult serialize_text(const Patch &patch) {
   char buf[128];
 
   std::string inst_name = patch.name.empty() ? "Instrument" : patch.name;
+  // The name is a comment, which ends at a line break.
+  std::replace_if(
+      inst_name.begin(), inst_name.end(),
+      [](char c) { return c == '\n' || c == '\r'; }, ' ');
 
   out += "@1 fm ; ";
   out += inst_name;

@@ -103,16 +103,20 @@ ParseResult parse(const uint8_t *data, size_t size, const std::string &name) {
   // DMF files are zlib-compressed.  Try to decompress.
   std::vector<uint8_t> decompressed;
   {
-    mz_ulong out_len = std::max<mz_ulong>(size * 8, 1024 * 256);
-    for (int attempt = 0; attempt < 8; ++attempt) {
-      decompressed.resize(out_len);
-      int ret = mz_uncompress(decompressed.data(), &out_len, data, size);
+    // A module inflates to a few MB; the cap stops a decompression bomb.
+    constexpr size_t kMaxInflatedSize = 256u << 20;
+    size_t capacity = std::max<size_t>(size * 8, 1024 * 256);
+    while (true) {
+      capacity = std::min(capacity, kMaxInflatedSize);
+      decompressed.resize(capacity);
+      auto out_len = static_cast<mz_ulong>(capacity);
+      int ret = mz_uncompress(decompressed.data(), &out_len, data,
+                              static_cast<mz_ulong>(size));
       if (ret == MZ_OK) {
         decompressed.resize(out_len);
         break;
-      } else if (ret == MZ_BUF_ERROR) {
-        out_len *= 2;
-        continue;
+      } else if (ret == MZ_BUF_ERROR && capacity < kMaxInflatedSize) {
+        capacity *= 2;
       } else {
         return Error{"Failed to decompress DMF data (zlib error " +
                      std::to_string(ret) + ")"};

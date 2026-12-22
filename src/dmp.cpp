@@ -175,7 +175,7 @@ static ParseResult parse_impl(const uint8_t *data, size_t size,
     o.rr = rr & 0x0F;
     o.am = (am_val != 0);
     o.ks = rs & 0x03;
-    o.dt = detune_from_linear(dt);
+    o.dt = detune_from_linear(dt & 0x0F);
     o.sr = d2r & 0x1F;
     o.ssg_enable = (ssgeg & 0x08) != 0;
     o.ssg = ssgeg & 0x07;

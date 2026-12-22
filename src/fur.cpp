@@ -71,7 +71,7 @@ struct Reader {
     return s;
   }
 
-  void skip(size_t n) { pos = std::min(pos + n, size); }
+  void skip(size_t n) { pos += std::min(n, size - pos); }
   void seek(size_t p) { pos = std::min(p, size); }
 };
 
@@ -102,22 +102,24 @@ std::vector<uint8_t> ins2_to_fins(const uint8_t *block_data, size_t block_size,
 /// Try to decompress zlib data, returning the decompressed buffer.
 /// If decompression fails, returns an empty vector.
 std::vector<uint8_t> try_decompress(const uint8_t *data, size_t size) {
+  // A module inflates to a few MB; the cap stops a decompression bomb.
+  constexpr size_t kMaxInflatedSize = 256u << 20;
   std::vector<uint8_t> decompressed;
-  mz_ulong out_len = std::max<mz_ulong>(size * 8, 1024 * 256);
-  for (int attempt = 0; attempt < 10; ++attempt) {
-    decompressed.resize(out_len);
-    int ret = mz_uncompress(decompressed.data(), &out_len, data, size);
+  size_t capacity = std::max<size_t>(size * 8, 1024 * 256);
+  while (true) {
+    capacity = std::min(capacity, kMaxInflatedSize);
+    decompressed.resize(capacity);
+    auto out_len = static_cast<mz_ulong>(capacity);
+    int ret = mz_uncompress(decompressed.data(), &out_len, data,
+                            static_cast<mz_ulong>(size));
     if (ret == MZ_OK) {
       decompressed.resize(out_len);
       return decompressed;
-    } else if (ret == MZ_BUF_ERROR) {
-      out_len *= 2;
-      continue;
-    } else {
-      return {};
     }
+    if (ret != MZ_BUF_ERROR || capacity == kMaxInflatedSize)
+      return {};
+    capacity *= 2;
   }
-  return {};
 }
 
 /// Parse instruments from the new-style INF2 block (version >= 240).
@@ -155,7 +157,7 @@ bool parse_inf2(Reader &r, std::vector<Patch> &patches,
 
   // Patchbay
   uint32_t patchbay_count = r.u32_le();
-  r.skip(patchbay_count * 4);
+  r.skip(static_cast<size_t>(patchbay_count) * 4);
   r.u8(); // automatic patchbay
 
   // Song elements
@@ -165,6 +167,8 @@ bool parse_inf2(Reader &r, std::vector<Patch> &patches,
       break; // end of element list
 
     uint32_t num_elements = r.u32_le();
+    if (num_elements > (r.size - r.pos) / 4)
+      break; // the list runs past the end of the file
     std::vector<uint32_t> pointers;
     pointers.reserve(num_elements);
     for (uint32_t i = 0; i < num_elements; ++i)
@@ -173,7 +177,7 @@ bool parse_inf2(Reader &r, std::vector<Patch> &patches,
     if (element_type == 0x04) {
       // INS2 instruments
       for (uint32_t ptr : pointers) {
-        if (ptr + 12 > r.size)
+        if (r.size < 12 || ptr > r.size - 12)
           continue;
 
         // Verify INS2 block ID
@@ -187,7 +191,7 @@ bool parse_inf2(Reader &r, std::vector<Patch> &patches,
             (static_cast<uint32_t>(r.data[ptr + 6]) << 16) |
             (static_cast<uint32_t>(r.data[ptr + 7]) << 24);
 
-        size_t block_start = ptr + 8;
+        size_t block_start = static_cast<size_t>(ptr) + 8;
         if (block_start + 4 > r.size)
           continue;
 
@@ -206,7 +210,7 @@ bool parse_inf2(Reader &r, std::vector<Patch> &patches,
         size_t features_offset = block_start + 4;
         size_t features_size =
             (block_size >= 4) ? block_size - 4 : 0;
-        if (features_offset + features_size > r.size)
+        if (features_size > r.size - features_offset)
           features_size = r.size - features_offset;
 
         auto fins_data = ins2_to_fins(r.data + features_offset, features_size,
@@ -335,7 +339,7 @@ bool parse_info_old(Reader &r, uint16_t fur_version,
 
   // Now parse each instrument
   for (uint32_t ptr : ins_ptrs) {
-    if (ptr + 12 > r.size)
+    if (r.size < 12 || ptr > r.size - 12)
       continue;
 
     // Check block ID
@@ -348,7 +352,7 @@ bool parse_info_old(Reader &r, uint16_t fur_version,
           (static_cast<uint32_t>(r.data[ptr + 6]) << 16) |
           (static_cast<uint32_t>(r.data[ptr + 7]) << 24);
 
-      size_t block_start = ptr + 8;
+      size_t block_start = static_cast<size_t>(ptr) + 8;
       if (block_start + 4 > r.size)
         continue;
 
@@ -365,7 +369,7 @@ bool parse_info_old(Reader &r, uint16_t fur_version,
       size_t features_offset = block_start + 4;
       size_t features_size =
           (block_size >= 4) ? block_size - 4 : 0;
-      if (features_offset + features_size > r.size)
+      if (features_size > r.size - features_offset)
         features_size = r.size - features_offset;
 
       auto fins_data = ins2_to_fins(r.data + features_offset, features_size,
@@ -394,7 +398,8 @@ ParseResult parse(const uint8_t *data, size_t size, const std::string &name) {
   size_t file_size = size;
   std::vector<uint8_t> decompressed;
 
-  if (!std::equal(kFurMagic.begin(), kFurMagic.end(), data)) {
+  if (size < kFurMagic.size() ||
+      !std::equal(kFurMagic.begin(), kFurMagic.end(), data)) {
     // Not an uncompressed FUR — try decompressing the whole file
     decompressed = try_decompress(data, size);
     if (decompressed.empty())
@@ -425,7 +430,7 @@ ParseResult parse(const uint8_t *data, size_t size, const std::string &name) {
       (static_cast<uint32_t>(file_data[22]) << 16) |
       (static_cast<uint32_t>(file_data[23]) << 24);
 
-  if (info_ptr + 8 > file_size)
+  if (info_ptr > file_size - 8)
     return Error{"FUR info pointer out of range"};
 
   // Read block ID at info_ptr
