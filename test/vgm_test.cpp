@@ -61,8 +61,30 @@ void commands() {
                     " A0 00 00  C0 00 00 00  E0 00 00 00 00"),
                 hex("67 66 00 04 00 00 00 52 28 F0 66"), // data block
                 hex("67 66 00 04 00 00 80 52 28 F0 66"), // of the second chip
-                hex("52 40 10"), instrument(0, 0), kKeyOn});
+                hex("52 40 10"), instrument(0, 0),
+                hex("52 A4 22 52 A0 69 52 AC 22 52 A8 69"), // frequencies
+                kKeyOn});
   CHECK(patches == std::vector{expected()} && warnings.empty());
+
+  const struct {
+    int first, last, operands;
+  } others[] = {{0x30, 0x3F, 1}, {0x40, 0x4E, 1},  {0x4F, 0x50, 1},
+                {0x51, 0x5F, 2}, {0x61, 0x61, 2},  {0x62, 0x63, 0},
+                {0x64, 0x64, 3}, {0x68, 0x68, 11}, {0x70, 0x8F, 0},
+                {0x90, 0x91, 4}, {0x92, 0x92, 5},  {0x93, 0x93, 10},
+                {0x94, 0x94, 1}, {0x95, 0x95, 4},  {0xA0, 0xBF, 2},
+                {0xC0, 0xDF, 3}, {0xE0, 0xFF, 4}};
+  for (const auto &[first, last, operands] : others)
+    for (int command : {first, last}) {
+      // Zero is no command, so the scan stops where it loses its place.
+      Bytes other = {uint8_t(command)};
+      other.resize(1 + size_t(operands));
+      append(other, hex("61 00 00"));
+      CHECK(read_vgm({instrument(0, 0), other, kKeyOn}).warnings.empty());
+    }
+  Bytes newer = vgm({instrument(0, 0), hex("40 00 00 4E 00 00"), kKeyOn});
+  newer[0x08] = 0x61;
+  CHECK(single(read(Format::Vgm, newer)) == expected());
 
   auto unknown = read_vgm({instrument(0, 0), kKeyOn, hex("00")});
   CHECK(unknown.patches.size() == 1 && unknown.warnings.size() == 1 &&
@@ -156,13 +178,16 @@ void gzip() {
   // Extra field, file name, comment, header checksum
   const Bytes file = packed(0x1E, hex("02 00 41 42 61 00 62 00 12 34"));
   CHECK(single(read(Format::Vgm, file)) == expected());
-  CHECK(single(read(Format::Vgm, packed(0, {}))) == expected());
+  for (uint8_t flags : {0, 1}) // 1: the file is probably text
+    CHECK(single(read(Format::Vgm, packed(flags, {}))) == expected());
+  CHECK(single(read(Format::Vgm, packed(0x02, hex("12 34")))) == expected());
 
   auto damaged = [&](size_t offset, uint8_t change) {
     Bytes copy = file;
     copy[offset] ^= change;
     return !is_ok(read(Format::Vgm, copy));
   };
+  CHECK(damaged(2, 1));                  // method
   CHECK(damaged(3, 0x20));               // reserved flag
   CHECK(damaged(file.size() / 2, 0xFF)); // data
   CHECK(damaged(file.size() - 8, 1));    // checksum

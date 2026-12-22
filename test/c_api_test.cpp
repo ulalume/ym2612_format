@@ -37,7 +37,10 @@ void formats() {
 void parse_json() {
   const struct {
     const char *name, *format;
-  } calls[] = {{"a.b/lead.eif", nullptr}, {"lead", "eif"}, {"lead.dmp", "eif"}};
+  } calls[] = {{"a.b/lead.eif", nullptr},
+               {"lead", "eif"},
+               {"lead.dmp", "eif"},
+               {"a.dmp/lead", nullptr}};
   for (const auto &[name, format] : calls) {
     char *error = nullptr;
     const std::string json = take(
@@ -76,6 +79,7 @@ void errors() {
                {29, 0, nullptr, "nope", "Unknown format 'nope'"},
                {29, 0, nullptr, "vgm", "does not support writing"},
                {29, 0, nullptr, nullptr, "Target format is required"},
+               {29, 1, nullptr, "tfi", "index 1 out of range (1 patches)"},
                {29, 5, nullptr, "tfi", "index 5 out of range (1 patches)"}};
   for (const auto &[length, index, format, target, message] : cases) {
     size_t size = 123;

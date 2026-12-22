@@ -84,6 +84,18 @@ void module_offsets() {
     Patch p = single(read(Format::Fur, file));
     CHECK(p.name == "Lead" && p.algorithm == 2 && p.feedback == 5);
   }
+
+  const Bytes oldest = with_instrument(module(127, "INFO", info(0)), ins2());
+  CHECK(single(read(Format::Fur, oldest)).name == "Lead");
+  CHECK(!is_ok(read(Format::Fur,
+                    with_instrument(module(126, "INFO", info(0)), ins2()))));
+
+  // Only four operators are read, whatever the count says.
+  Bytes odd = ins2();
+  odd[odd.size() - 36] = 0xF5;
+  CHECK(single(read(Format::Fur,
+                    with_instrument(module(240, "INF2", inf2(1, {0})), odd)))
+            .feedback == 5);
 }
 
 // ---- Furnace instrument ----
@@ -99,6 +111,18 @@ void furnace_limits() {
   CHECK(back.macros.volume.values.size() == 255);
   CHECK(back.macros.volume.values.back() == 254 % 100);
   CHECK(back.macros.pitch.values == p.macros.pitch.values);
+
+  for (std::vector<int32_t> values : {std::vector{-128, 127},
+                                      {-129, 127},
+                                      {-128, 128},
+                                      {-32768, 32767},
+                                      {-32769, 32767},
+                                      {-32768, 32768}}) {
+    p.macros.pitch.values = values;
+    CHECK(
+        single(read(Format::Fui, write(Format::Fui, p))).macros.pitch.values ==
+        values);
+  }
 }
 
 /// The format before version 127 of Furnace: one byte per parameter.

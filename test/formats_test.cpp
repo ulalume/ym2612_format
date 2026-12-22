@@ -182,6 +182,9 @@ void free_values() {
   Patch expected{.name = "name", .algorithm = 4, .feedback = 5};
   expected.operators[2].ml = 1, expected.operators[2].dt = 7;
   CHECK(p == expected);
+  expected.operators[2] = {};
+  CHECK(single(read(Format::Dat, hex("00 01 B0 2C"))) == expected);
+  CHECK(!is_ok(read(Format::Dat, hex("01 01 B0 2C"))));
 }
 
 /// Files that are read only when their format is given.
@@ -260,16 +263,17 @@ void dmf() {
           " 00 01 00 02 00 00 00 07 04 05 00 06 00 00 01 04 03 00"
           " 00 14 00 1F 00 00 00 0F 01 0E 00 7F 00 00 02 06 1E 0F"
           " 01 09 00 0A 00 00 00 01 0C 0D 00 0E 00 00 00 02 0B 08");
-  for (bool old : {false, true}) {
+  for (int version : {0x12, 0x13, 0x18}) {
+    const bool old = version < 0x13;
     Bytes file = bytes(".DelekDefleMask.");
-    append(file, {uint8_t(old ? 0x12 : 0x18), 2, 1, 'S', 1, 'A'});
-    append(file, Bytes(10));          // highlights, tempo
-    append(file, Bytes(old ? 1 : 4)); // rows per pattern
-    file.push_back(2);                // rows of the matrix
-    append(file, Bytes(old ? 1 : 0)); // arpeggio speed
-    append(file, Bytes(10 * 2));      // matrix
-    file.push_back(3);                // instruments
-    append(file, {1, 'P', 0});        // a PSG instrument with four macros
+    append(file, {uint8_t(version), 2, 1, 'S', 1, 'A'});
+    append(file, Bytes(10));                     // highlights, tempo
+    append(file, Bytes(version < 0x18 ? 1 : 4)); // rows per pattern
+    file.push_back(2);                           // rows of the matrix
+    append(file, Bytes(version > 0x13 ? 0 : 1)); // arpeggio speed
+    append(file, Bytes(10 * 2));                 // matrix
+    file.push_back(3);                           // instruments
+    append(file, {1, 'P', 0}); // a PSG instrument with four macros
     append(file, {2, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0});
     append(file, {4, 'n', 'a', 'm', 'e', 1});
     append(file, old ? hex("05 00 06 00 03 00 00 02") : hex("05 06 03 02"));
@@ -337,6 +341,15 @@ void macros() {
                        " 4F 32 0A 00 0A 01 FF FF 00 00 00 01 01 FF"
                        " 45 4E 00 00"));
   CHECK(write(Format::Fui, one) == expected);
+
+  // A macro of an unknown kind before the known one
+  Bytes unknown = file_of(Format::Fui);
+  unknown.resize(unknown.size() - 4);
+  append(unknown, hex("4D 41 16 00 0F 01 FF FF 00 00 00 01 05"
+                      " 04 02 01 FF 00 84 02 03 FF FF 2C 01 FF"
+                      " 4F 32 0A 00 0A 01 FF FF 00 00 00 01 01 FF"
+                      " 45 4E 00 00"));
+  CHECK(single(read(Format::Fui, unknown)) == one);
 }
 
 // ---- GIN ----
@@ -429,6 +442,8 @@ void ginpkg() {
                {"history.json",
                 R"({"current": {"timestamp": "2024-01-02T03:04"}, "versions": [
                   {"uuid": "a", "timestamp": "10:20"},
+                  {"uuid": "", "timestamp": "10:25"},
+                  {"uuid": "c", "timestamp": ""},
                   {"uuid": "b", "timestamp": "10:30"}]})"}}));
   CHECK(is_ok(result) && get_ok(result).patches.size() == 2);
   if (is_ok(result) && get_ok(result).patches.size() == 2) {
@@ -483,6 +498,10 @@ void mml() {
     CHECK(get_ok(result).patches[1] == expected);
   }
   CHECK(!is_ok(read(Format::Mml, "A c d e\n")));
+
+  Patch expected = sample_without(kSensitivity);
+  expected.feedback = 0;
+  CHECK(single(read(Format::Mml, "@1 fm 5 ; name\n" + kRows)) == expected);
 }
 
 /// The pitch macro as nodes of an @M definition; 256 is a semitone.
@@ -545,10 +564,13 @@ void opm() {
   CHECK(is_ok(result) && get_ok(result).patches.size() == 2 &&
         get_ok(result).warnings.size() == 3);
 
-  // An instrument with two operators and no name
-  result = read(Format::Opm, "@:7 \nCH: 64 6 5 0 0 120 0\n" +
-                                 rows.substr(0, rows.find("M2")));
-  CHECK(single(result).name == "name_7" && get_ok(result).warnings.size() == 1);
+  // An instrument with too few operators and no name
+  for (const char *missing : {"M2", "C2"}) {
+    result = read(Format::Opm, "@:7 \nCH: 64 6 5 0 0 120 0\n" +
+                                   rows.substr(0, rows.find(missing)));
+    CHECK(single(result).name == "name_7" &&
+          get_ok(result).warnings.size() == 1);
+  }
   CHECK(!is_ok(read(Format::Opm, "@:7 x\n")));
 }
 
