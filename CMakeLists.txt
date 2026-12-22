@@ -22,16 +22,6 @@ target_include_directories(miniz PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 
-# nlohmann/json is only needed by the CLI tool (info --json output).
-# The library itself uses a lightweight internal JSON implementation.
-if(YM2612_FORMAT_BUILD_CLI)
-  FetchContent_Declare(
-    json
-    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
-  )
-  FetchContent_MakeAvailable(json)
-endif()
-
 # --- Library ---
 add_library(ym2612_format STATIC
   src/bytes.cpp
@@ -43,7 +33,7 @@ add_library(ym2612_format STATIC
   src/fields.cpp
   src/furnace.cpp
   src/gin.cpp
-  src/ginpkg.cpp
+  src/json.cpp
   src/opm.cpp
   src/register_dumps.cpp
   src/rym2612.cpp
@@ -69,7 +59,8 @@ target_link_libraries(ym2612_format PUBLIC miniz)
 # --- CLI ---
 if(YM2612_FORMAT_BUILD_CLI)
   add_executable(ym2612_convert src/cli/main.cpp)
-  target_link_libraries(ym2612_convert PRIVATE ym2612_format nlohmann_json::nlohmann_json)
+  target_link_libraries(ym2612_convert PRIVATE ym2612_format)
+  target_include_directories(ym2612_convert PRIVATE src)
 endif()
 
 # --- Tests ---

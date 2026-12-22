@@ -2,117 +2,70 @@
 
 #include "ym2612_format/converter.hpp"
 
-#include <cstdio>
+#include "json.hpp"
+
 #include <cstdlib>
 #include <cstring>
-#include <optional>
-#include <string>
-
-#ifndef YM2612_FORMAT_VERSION
-#define YM2612_FORMAT_VERSION "0.0.0"
-#endif
-
-namespace {
+#include <stdexcept>
 
 using namespace ym2612_format;
 
-/// malloc-owned copy; nullptr when the allocation fails.
-char *dup_string(const char *s, size_t size) {
-  char *out = static_cast<char *>(std::malloc(size + 1));
+namespace {
+
+/// malloc-owned copy with a NUL byte after it.
+template <class T> T *copy(const void *data, size_t size) {
+  auto *out = static_cast<char *>(std::malloc(size + 1));
   if (!out)
-    return nullptr;
-  std::memcpy(out, s, size);
+    throw std::runtime_error("Out of memory");
+  if (size)
+    std::memcpy(out, data, size);
   out[size] = '\0';
-  return out;
+  return reinterpret_cast<T *>(out);
 }
 
-char *dup_string(const std::string &s) { return dup_string(s.data(), s.size()); }
-
-/// Does not throw; usable inside a catch handler.
-void set_error(char **error, const char *message) {
-  if (error)
-    *error = dup_string(message, std::strlen(message));
+char *copy_string(const std::string &s) {
+  return copy<char>(s.data(), s.size());
 }
 
-void set_error(char **error, const std::string &message) {
-  if (error)
-    *error = dup_string(message);
-}
-
-void json_string(std::string &out, const std::string &s) {
-  out += '"';
-  for (unsigned char c : s) {
-    switch (c) {
-    case '"':  out += "\\\""; break;
-    case '\\': out += "\\\\"; break;
-    case '\b': out += "\\b"; break;
-    case '\f': out += "\\f"; break;
-    case '\n': out += "\\n"; break;
-    case '\r': out += "\\r"; break;
-    case '\t': out += "\\t"; break;
-    default:
-      if (c < 0x20) {
-        char buf[7];
-        std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-        out += buf;
-      } else {
-        out += static_cast<char>(c);
-      }
+/// Runs `body`; an exception becomes null and a message in `error`.
+template <class Body>
+auto guard(char **error, Body body) noexcept -> decltype(body()) {
+  try {
+    return body();
+  } catch (const std::exception &e) {
+    if (error) {
+      const size_t size = std::strlen(e.what()) + 1;
+      *error = static_cast<char *>(std::malloc(size));
+      if (*error)
+        std::memcpy(*error, e.what(), size);
     }
+    return nullptr;
   }
-  out += '"';
 }
 
-/// Format hint taken from the extension of a file name.
-std::optional<Format> format_from_name(const char *name) {
-  if (!name)
-    return std::nullopt;
-  std::string s(name);
-  size_t start = s.find_last_of("/\\");
-  size_t dot = s.find_last_of('.');
-  if (dot == std::string::npos ||
-      (start != std::string::npos && dot < start) || dot + 1 == s.size())
-    return std::nullopt;
-  return format_from_string(s.substr(dot + 1));
+Format format_named(const std::string &name) {
+  if (auto format = format_from_string(name))
+    return *format;
+  throw std::runtime_error("Unknown format '" + name + "'");
 }
 
-/// Explicit `format` wins; NULL falls back to the extension of `name`.
-/// False when `format` names no known format.
-bool select_format(const char *format, const char *name,
-                   std::optional<Format> &out, std::string &error_message) {
-  if (format) {
-    auto f = format_from_string(format);
-    if (!f) {
-      error_message = std::string("Unknown format '") + format + "'";
-      return false;
-    }
-    out = f;
-    return true;
-  }
-  out = format_from_name(name);
-  return true;
-}
-
-/// Parse and reject empty results; `out` is valid only when true.
-bool parse_patches(const uint8_t *data, size_t size, const char *name,
-                   const char *format, ParseOk &out, char **error) {
+/// Throws the message of a failed parse; the result has at least one patch.
+/// Without `format`, the extension of `name` is the hint.
+ParseOk parse_patches(const uint8_t *data, size_t size, const char *name,
+                      const char *format) {
+  const std::string file = name ? name : "";
   std::optional<Format> hint;
-  std::string message;
-  if (!select_format(format, name, hint, message)) {
-    set_error(error, message);
-    return false;
-  }
-  auto result = parse(data, size, hint, name ? name : "");
-  if (!is_ok(result)) {
-    set_error(error, get_error(result).message);
-    return false;
-  }
-  out = get_ok(result);
-  if (out.patches.empty()) {
-    set_error(error, "No patches found");
-    return false;
-  }
-  return true;
+  if (format)
+    hint = format_named(format);
+  else if (size_t dot = file.find_last_of("./\\");
+           dot != file.npos && file[dot] == '.')
+    hint = format_from_string(file.substr(dot));
+  ParseResult result = parse(data, size, hint, file);
+  if (!is_ok(result))
+    throw std::runtime_error(get_error(result).message);
+  if (get_ok(result).patches.empty())
+    throw std::runtime_error("No patches found");
+  return get_ok(result);
 }
 
 } // namespace
@@ -122,89 +75,42 @@ extern "C" {
 const char *ym2612_version(void) { return YM2612_FORMAT_VERSION; }
 
 char *ym2612_formats_json(void) {
-  try {
-    std::string out = "[";
-    bool first = true;
-    for (const auto &info : all_formats()) {
-      if (!first)
-        out += ',';
-      first = false;
-      out += "{\"format\":";
-      json_string(out, format_to_extension(info.format));
-      out += ",\"name\":";
-      json_string(out, info.name);
-      out += ",\"extension\":";
-      json_string(out, info.extension);
-      out += ",\"extensions\":[";
-      json_string(out, info.extension);
-      for (const auto &alias : info.aliases) {
-        out += ',';
-        json_string(out, alias);
-      }
-      out += ']';
-      out += ",\"can_read\":";
-      out += info.can_read ? "true" : "false";
-      out += ",\"can_write\":";
-      out += info.can_write ? "true" : "false";
-      out += ",\"is_text\":";
-      out += info.is_text ? "true" : "false";
-      out += '}';
+  return guard(nullptr, [] {
+    Json::Array formats;
+    for (const FormatInfo &info : all_formats()) {
+      Json::Array extensions = {info.extension};
+      extensions.insert(extensions.end(), info.aliases.begin(),
+                        info.aliases.end());
+      formats.push_back(Json::Object{{"format", info.extension},
+                                     {"name", info.name},
+                                     {"extension", info.extension},
+                                     {"extensions", std::move(extensions)},
+                                     {"can_read", info.can_read},
+                                     {"can_write", info.can_write},
+                                     {"is_text", info.is_text}});
     }
-    out += ']';
-    return dup_string(out);
-  } catch (...) {
-    return nullptr;
-  }
+    return copy_string(Json(std::move(formats)).dump(false));
+  });
 }
 
 char *ym2612_parse_json(const uint8_t *data, size_t size, const char *name,
                         const char *format, char **error) {
-  try {
-    ParseOk parsed;
-    if (!parse_patches(data, size, name, format, parsed, error))
-      return nullptr;
-
-    std::string out = "{\"patches\":[";
-    bool first = true;
-    for (const auto &patch : parsed.patches) {
-      if (!first)
-        out += ',';
-      first = false;
-      out += "{\"name\":";
-      json_string(out, patch.name);
-      out += ",\"algorithm\":" + std::to_string(patch.algorithm);
-      out += ",\"feedback\":" + std::to_string(patch.feedback);
-      out += ",\"has_macros\":";
-      out += patch.has_macros() ? "true" : "false";
-      out += ",\"mml\":";
-      auto mml = serialize_text(Format::Mml, patch);
-      if (is_ok(mml))
-        json_string(out, get_ok(mml));
-      else
-        out += "null";
-      out += '}';
-    }
-    out += "],\"warnings\":[";
-    first = true;
-    for (const auto &warning : parsed.warnings) {
-      if (!first)
-        out += ',';
-      first = false;
-      json_string(out, warning);
-    }
-    out += "]}";
-
-    char *result = dup_string(out);
-    if (!result)
-      set_error(error, "Out of memory");
-    return result;
-  } catch (const std::exception &e) {
-    set_error(error, e.what());
-    return nullptr;
-  } catch (...) {
-    set_error(error, "Unknown error");
-    return nullptr;
-  }
+  return guard(error, [&] {
+    const ParseOk parsed = parse_patches(data, size, name, format);
+    Json::Array patches;
+    for (const Patch &patch : parsed.patches)
+      patches.push_back(
+          Json::Object{{"name", patch.name},
+                       {"algorithm", patch.algorithm},
+                       {"feedback", patch.feedback},
+                       {"has_macros", patch.has_macros()},
+                       {"mml", get_ok(serialize_text(Format::Mml, patch))}});
+    return copy_string(
+        Json(Json::Object{{"patches", std::move(patches)},
+                          {"warnings", Json::Array(parsed.warnings.begin(),
+                                                   parsed.warnings.end())}})
+            .dump(false));
+  });
 }
 
 uint8_t *ym2612_convert(const uint8_t *data, size_t size, const char *name,
@@ -213,51 +119,24 @@ uint8_t *ym2612_convert(const uint8_t *data, size_t size, const char *name,
                         char **error) {
   if (out_size)
     *out_size = 0;
-  try {
-    if (!target_format) {
-      set_error(error, "Target format is required");
-      return nullptr;
-    }
-    auto target = format_from_string(target_format);
-    if (!target) {
-      set_error(error, std::string("Unknown format '") + target_format + "'");
-      return nullptr;
-    }
-
-    ParseOk parsed;
-    if (!parse_patches(data, size, name, format, parsed, error))
-      return nullptr;
-    if (index >= parsed.patches.size()) {
-      set_error(error, "Patch index " + std::to_string(index) +
-                           " out of range (" +
-                           std::to_string(parsed.patches.size()) + " patches)");
-      return nullptr;
-    }
-
-    auto result = serialize(*target, parsed.patches[index]);
-    if (!is_ok(result)) {
-      set_error(error, get_error(result).message);
-      return nullptr;
-    }
-
+  return guard(error, [&] {
+    if (!target_format)
+      throw std::runtime_error("Target format is required");
+    const Format target = format_named(target_format);
+    const ParseOk parsed = parse_patches(data, size, name, format);
+    if (index >= parsed.patches.size())
+      throw std::runtime_error(
+          "Patch index " + std::to_string(index) + " out of range (" +
+          std::to_string(parsed.patches.size()) + " patches)");
+    const SerializeResult result = serialize(target, parsed.patches[index]);
+    if (!is_ok(result))
+      throw std::runtime_error(get_error(result).message);
     const auto &bytes = get_ok(result);
-    auto *out =
-        static_cast<uint8_t *>(std::malloc(bytes.empty() ? 1 : bytes.size()));
-    if (!out) {
-      set_error(error, "Out of memory");
-      return nullptr;
-    }
-    std::memcpy(out, bytes.data(), bytes.size());
+    auto *out = copy<uint8_t>(bytes.data(), bytes.size());
     if (out_size)
       *out_size = bytes.size();
     return out;
-  } catch (const std::exception &e) {
-    set_error(error, e.what());
-    return nullptr;
-  } catch (...) {
-    set_error(error, "Unknown error");
-    return nullptr;
-  }
+  });
 }
 
 void ym2612_free(void *ptr) { std::free(ptr); }

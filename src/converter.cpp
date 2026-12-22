@@ -4,9 +4,6 @@
 #include "formats.hpp"
 #include "text.hpp"
 
-#include "ym2612_format/gin.hpp"
-#include "ym2612_format/ginpkg.hpp"
-
 namespace ym2612_format {
 
 namespace {
@@ -18,16 +15,6 @@ struct Entry {
 };
 
 constexpr bool kText = true;
-
-template <ParseResult (*parse)(const uint8_t *, size_t, const std::string &)>
-ParseResult read(const Source &in) {
-  return parse(in.data.data(), in.data.size(), in.name);
-}
-
-template <SerializeResult (*serialize)(const Patch &)>
-Bytes write(const Patch &patch) {
-  return get_ok(serialize(patch));
-}
 
 Entry entry(Format format, const char *name, const char *extension,
             ParseResult (*parse)(const Source &),
@@ -47,9 +34,8 @@ const std::vector<Entry> &entries() {
             false, {"vgz"}),
       entry(Format::Dmf, "DefleMask Module", "dmf", parse_dmf),
       entry(Format::Fui, "Furnace Instrument", "fui", parse_fui, write_fui),
-      entry(Format::Gin, "GIN (JSON)", "gin", read<gin::parse>,
-            write<gin::serialize>),
-      entry(Format::Ginpkg, "GINPKG (ZIP)", "ginpkg", read<ginpkg::parse>),
+      entry(Format::Gin, "GIN (JSON)", "gin", parse_gin, write_gin),
+      entry(Format::Ginpkg, "GINPKG (ZIP)", "ginpkg", parse_ginpkg),
       entry(Format::Rym2612, "RYM2612 Preset", "rym2612", parse_rym2612),
       entry(Format::Mml, "ctrmml", "mml", parse_mml, write_mml, kText),
       entry(Format::Fur, "Furnace Module", "fur", parse_fur),
