@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -267,11 +268,38 @@ int cmd_info(const std::vector<fs::path> &input_paths, bool json_output) {
     json out;
     out["patches"] = all_patches;
     out["warnings"] = all_warnings;
-    std::cout << out.dump() << "\n";
+    // Names are bytes from the file and may not be UTF-8.
+    std::cout << out.dump(-1, ' ', false, json::error_handler_t::replace)
+              << "\n";
     return 0; // Always succeed for JSON (errors reported in warnings)
   }
 
   return errors > 0 ? 1 : 0;
+}
+
+/// File name for a patch: characters no file system takes are replaced, and a
+/// name already in `used` gets a number.
+std::string unique_file_stem(const Patch &patch, size_t number,
+                             std::set<std::string> &used) {
+  std::string stem = patch.name;
+  std::replace_if(
+      stem.begin(), stem.end(),
+      [](unsigned char c) {
+        return c < 0x20 || std::strchr("<>:\"/\\|?*", c);
+      },
+      '_');
+  if (stem.find_first_not_of(". ") == std::string::npos)
+    stem = std::to_string(number);
+  // Compared in lower case, since the file system may ignore case.
+  auto key = [](std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    return s;
+  };
+  std::string unique = stem;
+  for (int n = 2; !used.insert(key(unique)).second; ++n)
+    unique = stem + "_" + std::to_string(n);
+  return unique;
 }
 
 int cmd_convert(const fs::path &input_path, const fs::path &output_path,
@@ -324,6 +352,7 @@ int cmd_convert(const fs::path &input_path, const fs::path &output_path,
     }
 
     int errors = 0;
+    std::set<std::string> used;
     for (size_t i = 0; i < ok.patches.size(); ++i) {
       auto ser = serialize(*out_format, ok.patches[i]);
       if (!is_ok(ser)) {
@@ -332,9 +361,7 @@ int cmd_convert(const fs::path &input_path, const fs::path &output_path,
         ++errors;
         continue;
       }
-      std::string file_stem = ok.patches[i].name;
-      if (file_stem.empty())
-        file_stem = std::to_string(i + 1);
+      std::string file_stem = unique_file_stem(ok.patches[i], i + 1, used);
       auto named_path = out_dir / (file_stem + ext);
       if (!write_file(named_path, get_ok(ser))) {
         std::cerr << "Error writing " << named_path << "\n";
