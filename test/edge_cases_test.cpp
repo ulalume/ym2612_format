@@ -71,6 +71,14 @@ void module_offsets() {
     CHECK(!is_ok(read(Format::Fur, module(150, "INFO", info(pointer)))));
   }
   CHECK(!is_ok(read(Format::Fur, module(240, "INF2", inf2(0xFFFFFFFF, {})))));
+  for (int distance : {-7, 0, 1}) { // from the end of the file to the info
+    Bytes file = module(240, "INF2", inf2(0, {}));
+    const uint32_t at = uint32_t(int(file.size()) + distance);
+    std::memcpy(file.data() + 20, &at, 4);
+    ParseResult result = read(Format::Fur, file);
+    CHECK(!is_ok(result) && get_error(result).message.find("out of range") !=
+                                std::string::npos);
+  }
 
   auto with_instrument = [](Bytes file, const Bytes &instrument) {
     uint32_t at = static_cast<uint32_t>(file.size());
@@ -123,6 +131,13 @@ void furnace_limits() {
         single(read(Format::Fui, write(Format::Fui, p))).macros.pitch.values ==
         values);
   }
+
+  auto size_with = [&](std::vector<int32_t> values) {
+    p.macros.pitch.values = std::move(values);
+    return write(Format::Fui, p).size();
+  };
+  CHECK(size_with({-32768, 32767}) == size_with({-129, 0}));
+  CHECK(size_with({-32768, 32768}) == size_with({-129, 0}) + 4);
 }
 
 /// The format before version 127 of Furnace: one byte per parameter.
@@ -219,6 +234,8 @@ void json_input() {
   CHECK(!is_ok(read(Format::Gin, gin("\\uZZZZ", "1"))));
   CHECK(single(read(Format::Gin, gin("\\ud83c\\udfb9 \\u30d4 \\u00e9", "1")))
             .name == "\xF0\x9F\x8E\xB9 \xE3\x83\x94 \xC3\xA9");
+  CHECK(single(read(Format::Gin, gin("\\udbff\\udfff", "1"))).name ==
+        "\xF4\x8F\xBF\xBF");
 }
 
 // ---- RYM2612 ----

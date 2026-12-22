@@ -291,6 +291,20 @@ void dmf() {
     expected.name = "name_2";
     CHECK(get_ok(result).patches[1] == expected);
   }
+
+  // An unknown system: ten channels
+  Bytes file = bytes(".DelekDefleMask.");
+  append(file, {0x18, 0x7F, 0, 0});
+  append(file, Bytes(10 + 4));
+  append(file, {1}); // rows of the matrix
+  append(file, Bytes(10));
+  append(file, {1, 4, 'n', 'a', 'm', 'e', 1});
+  append(file, hex("05 06 03 02"));
+  append(file, operators);
+  auto unknown = read(Format::Dmf, compressed(file));
+  CHECK(single(unknown) == sample());
+  CHECK(is_ok(unknown) && get_ok(unknown).warnings.size() == 1);
+
   CHECK(!is_ok(read(Format::Dmf, compressed(Bytes(100)))));
   CHECK(!is_ok(read(Format::Dmf, Bytes(100))));
 }
@@ -350,6 +364,13 @@ void macros() {
                       " 4F 32 0A 00 0A 01 FF FF 00 00 00 01 01 FF"
                       " 45 4E 00 00"));
   CHECK(single(read(Format::Fui, unknown)) == one);
+
+  // A list that ends with its last macro, without the end mark
+  Bytes open = file_of(Format::Fui);
+  open.resize(open.size() - 4);
+  append(open, hex("4D 41 0C 00 04 02 01 FF 00 84 02 03 FF FF 2C 01"));
+  one.operator_macros[1].am.values.clear();
+  CHECK(single(read(Format::Fui, open)) == one);
 }
 
 // ---- GIN ----
@@ -478,6 +499,8 @@ void mml() {
   p.macros.pitch.values = {256};
   CHECK(mml_of(p) == head + "; 'lforate 6' 'lfo 2 3' ; LFO\n"
                             "; p2 ; Panning\n; @M1 1 ; pitch\n");
+  p.left = false, p.right = true;
+  CHECK(mml_of(p).find("; p1 ; Panning\n") != std::string::npos);
   p = sample_without(kSensitivity);
   p.name = "";
   CHECK(mml_of(p) ==
@@ -548,6 +571,13 @@ void opm() {
   auto result = read(Format::Opm, bank("200 1 1 0 0", "64 6 5 2 3 120 0"));
   CHECK(single(result) == expected);
   CHECK(get_ok(result).warnings.size() == 1);
+
+  // Any of rate and depths turns the LFO on; each depth has its sensitivity.
+  for (const char *lfo : {"1 0 0 0 0", "0 1 0 0 0", "0 0 1 0 0"}) {
+    Patch p = single(read(Format::Opm, bank(lfo, "64 6 5 2 3 120 0")));
+    CHECK(p.lfo_enable && p.lfo_frequency == 0);
+    CHECK(p.ams == (lfo[2] == '1' ? 2 : 0) && p.fms == (lfo[4] == '1' ? 3 : 0));
+  }
 
   // Without a depth the LFO does nothing, whatever the sensitivity.
   expected.ams = expected.fms = 0;

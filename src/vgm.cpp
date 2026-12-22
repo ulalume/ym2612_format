@@ -10,6 +10,7 @@
 
 #include <miniz.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <map>
@@ -42,13 +43,10 @@ bool is_carrier(const Registers &state, size_t op) {
   return masks[state[kAlgorithm] & 7] >> op & 1;
 }
 
-bool is_silent(const Registers &state) {
-  bool attack = false, level = false;
-  for (size_t op = 0; op < 4; ++op) {
-    attack = attack || (state[kAr + op] & 0x1F);
-    level = level || state[kTl + op] < 127;
-  }
-  return !attack || !level;
+/// Whether any operator starts at a key-on.
+bool has_attack(const Registers &state) {
+  return std::any_of(state.begin() + kAr, state.begin() + kAr + 4,
+                     [](uint8_t value) { return value & 0x1F; });
 }
 
 /// The state without the volume (carrier TL) and the vibrato and tremolo
@@ -117,7 +115,7 @@ private:
     if (channel % 4 == 3 || !(value & 0xF0) || (channel == 6 && dac_on_))
       return;
     const Registers &state = channels_[size_t(channel - channel / 4)];
-    if (is_silent(state))
+    if (!has_attack(state))
       return;
     auto [found, added] = seen_.try_emplace(state, snapshots_.size());
     if (added)

@@ -128,6 +128,11 @@ void silence() {
   CHECK(muted.patches.empty() && muted.warnings.size() == 1 &&
         muted.warnings[0].find("audible") != std::string::npos);
 
+  auto without_attack =
+      read_vgm({instrument(0, 0),
+                hex("52 50 00 52 54 00 52 58 00 52 5C 00"), kKeyOn});
+  CHECK(without_attack.patches.empty());
+
   // Channel codes 3 and 7 do not exist; channel 6 is silent under the DAC.
   const Bytes key_6 = hex("52 28 F6"), dac_on = hex("52 2B 80");
   const std::vector<Bytes> channel_6 = {instrument(1, 2), dac_on, key_6,
