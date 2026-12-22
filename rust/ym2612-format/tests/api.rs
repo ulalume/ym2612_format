@@ -1,228 +1,89 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use ym2612_format::{convert, formats, parse, version, Error};
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn read(relative: &str) -> Vec<u8> {
-    let path = repo_root().join(relative);
+fn sample(name: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test")
+        .join(name);
     fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 #[test]
-fn version_is_a_release_number() {
-    let version = ym2612_format::version();
-    let parts: Vec<&str> = version.split('.').collect();
-    assert_eq!(parts.len(), 3, "unexpected version {version}");
-    assert!(parts.iter().all(|p| p.parse::<u32>().is_ok()), "{version}");
+fn version_is_that_of_the_crate() {
+    assert_eq!(version(), env!("CARGO_PKG_VERSION"));
 }
 
 #[test]
-fn formats_describe_every_capability() {
-    let formats = ym2612_format::formats();
-    assert!(formats.len() >= 13);
-
-    let dmp = formats.iter().find(|f| f.format == "dmp").expect("dmp");
-    assert_eq!(dmp.extension, "dmp");
-    assert!(dmp.can_read && dmp.can_write);
-    assert!(!dmp.is_text);
-    assert!(!dmp.name.is_empty());
-
-    let mml = formats.iter().find(|f| f.format == "mml").expect("mml");
-    assert!(mml.is_text && mml.can_write);
-
-    let vgm = formats.iter().find(|f| f.format == "vgm").expect("vgm");
-    assert!(vgm.can_read && !vgm.can_write);
-    assert_eq!(vgm.extensions, vec!["vgm", "vgz"]);
+fn describes_the_formats() {
+    let formats = formats();
+    let find = |name: &str| formats.iter().find(|f| f.format == name).unwrap();
+    let vgm = find("vgm");
+    assert_eq!(vgm.extension, "vgm");
+    assert_eq!(vgm.extensions, ["vgm", "vgz"]);
+    assert!(vgm.can_read && !vgm.can_write && !vgm.is_text && !vgm.name.is_empty());
+    assert!(find("mml").can_write && find("mml").is_text);
 }
 
 #[test]
-fn extensions_start_with_the_primary_extension() {
-    let formats = ym2612_format::formats();
-    assert!(!formats.is_empty());
-    for format in &formats {
-        assert_eq!(format.extensions[0], format.extension, "{}", format.format);
-    }
-}
-
-#[test]
-fn parses_dmp_files() {
+fn parses_and_converts() {
     for name in ["acoustic bass.dmp", "bright piano.dmp", "organ.dmp"] {
-        let data = read(&format!("test/{name}"));
-        let parsed = ym2612_format::parse(&data, name, None).unwrap();
-        assert_eq!(parsed.patches.len(), 1, "{name}");
-
-        let patch = &parsed.patches[0];
-        assert_eq!(patch.name, name);
-        assert!(patch.algorithm <= 7);
-        assert!(patch.feedback <= 7);
-        assert!(!patch.has_macros);
-        assert!(patch.mml.as_ref().unwrap().starts_with("@1 fm "));
-    }
-}
-
-#[test]
-fn parses_with_an_explicit_format() {
-    let data = read("test/bright piano.dmp");
-    let parsed = ym2612_format::parse(&data, "patch", Some("dmp")).unwrap();
-    assert_eq!(parsed.patches[0].feedback, 5);
-    assert_eq!(parsed.patches[0].algorithm, 0);
-}
-
-#[test]
-fn parses_opm() {
-    let data = read("test/sample.opm");
-    let parsed = ym2612_format::parse(&data, "sample.opm", None).unwrap();
-    assert!(parsed.patches.len() >= 2);
-    assert!(parsed.patches.iter().all(|p| p.mml.is_some()));
-}
-
-#[test]
-fn parses_tfi() {
-    let data = read("test/sample_strings.tfi");
-    let parsed = ym2612_format::parse(&data, "sample_strings.tfi", None).unwrap();
-    assert_eq!(parsed.patches.len(), 1);
-    assert_eq!(parsed.patches[0].name, "sample_strings.tfi");
-}
-
-#[test]
-fn converts_to_fixed_size_formats() {
-    let data = read("test/bright piano.dmp");
-    let tfi = ym2612_format::convert(&data, "bright piano.dmp", None, 0, "tfi").unwrap();
-    assert_eq!(tfi.len(), 42);
-
-    let vgi = ym2612_format::convert(&data, "bright piano.dmp", None, 0, "vgi").unwrap();
-    assert_eq!(vgi.len(), 43);
-
-    let eif = ym2612_format::convert(&data, "bright piano.dmp", None, 0, "eif").unwrap();
-    assert_eq!(eif.len(), 29);
-}
-
-#[test]
-fn converts_a_later_patch() {
-    let data = read("test/sample.opm");
-    let parsed = ym2612_format::parse(&data, "sample.opm", None).unwrap();
-    let last = parsed.patches.len() - 1;
-    let tfi = ym2612_format::convert(&data, "sample.opm", None, last, "tfi").unwrap();
-    assert_eq!(tfi.len(), 42);
-}
-
-#[test]
-fn mml_dmp_roundtrip() {
-    let data = read("test/bright piano.dmp");
-    let original = ym2612_format::parse(&data, "bright piano.dmp", None).unwrap();
-    let mml = original.patches[0].mml.clone().unwrap();
-
-    let dmp =
-        ym2612_format::convert(mml.as_bytes(), "input.mml", Some("mml"), 0, "dmp").unwrap();
-    let roundtripped = ym2612_format::parse(&dmp, "roundtrip.dmp", None).unwrap();
-
-    assert_eq!(roundtripped.patches.len(), 1);
-    assert_eq!(
-        roundtripped.patches[0].algorithm,
-        original.patches[0].algorithm
-    );
-    assert_eq!(
-        roundtripped.patches[0].feedback,
-        original.patches[0].feedback
-    );
-    assert_eq!(dmp, data);
-}
-
-#[test]
-fn converts_to_mml_text() {
-    let data = read("test/organ.dmp");
-    let mml = ym2612_format::convert(&data, "organ.dmp", None, 0, "mml").unwrap();
-    let text = String::from_utf8(mml).unwrap();
-    assert!(text.starts_with("@1 fm "));
-    assert!(text.contains("OP4"));
-}
-
-#[test]
-fn rejects_an_unknown_format() {
-    let data = read("test/bright piano.dmp");
-    let error = ym2612_format::parse(&data, "patch", Some("nope")).unwrap_err();
-    assert!(error.to_string().contains("nope"), "{error}");
-
-    let error = ym2612_format::convert(&data, "patch.dmp", None, 0, "nope").unwrap_err();
-    assert!(error.to_string().contains("nope"), "{error}");
-}
-
-#[test]
-fn rejects_empty_data() {
-    let error = ym2612_format::parse(&[], "patch.dmp", None).unwrap_err();
-    assert!(!error.to_string().is_empty());
-}
-
-#[test]
-fn rejects_an_out_of_range_index() {
-    let data = read("test/bright piano.dmp");
-    let error = ym2612_format::convert(&data, "bright piano.dmp", None, 7, "tfi").unwrap_err();
-    assert!(error.to_string().contains("out of range"), "{error}");
-}
-
-#[test]
-fn rejects_a_read_only_target() {
-    let data = read("test/bright piano.dmp");
-    let error = ym2612_format::convert(&data, "bright piano.dmp", None, 0, "vgm").unwrap_err();
-    assert!(error.to_string().contains("writing"), "{error}");
-}
-
-#[test]
-fn rejects_arguments_with_nul_bytes() {
-    let data = read("test/bright piano.dmp");
-    let error = ym2612_format::parse(&data, "pat\0ch.dmp", None).unwrap_err();
-    assert!(error.to_string().contains("NUL"), "{error}");
-}
-
-/// The sample/ tree is not part of the repository; skipped when absent.
-#[test]
-fn parses_the_sample_tree() {
-    let root = repo_root().join("sample");
-    let mut files = Vec::new();
-    collect(&root, &mut files);
-    if files.is_empty() {
-        eprintln!("skip: no files under {}", root.display());
-        return;
-    }
-
-    let readable: Vec<String> = ym2612_format::formats()
-        .into_iter()
-        .filter(|f| f.can_read)
-        .map(|f| f.extension)
-        .collect();
-
-    let mut parsed_count = 0;
-    for file in files {
-        let extension = match file.extension().and_then(|e| e.to_str()) {
-            Some(extension) => extension.to_lowercase(),
-            None => continue,
-        };
-        if !readable.contains(&extension) {
-            continue;
-        }
-        let data = fs::read(&file).unwrap();
-        let name = file.file_name().unwrap().to_string_lossy().into_owned();
-        let parsed = ym2612_format::parse(&data, &name, None)
-            .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-        assert!(!parsed.patches.is_empty(), "{}", file.display());
-        parsed_count += 1;
-    }
-    assert!(parsed_count > 0);
-}
-
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect(&path, out);
-        } else {
-            out.push(path);
+        let data = sample(name);
+        for format in [None, Some("dmp")] {
+            let parsed = parse(&data, name, format).unwrap();
+            assert_eq!(parsed.patches.len(), 1);
+            assert!(parsed.warnings.is_empty());
+            let patch = &parsed.patches[0];
+            assert_eq!(patch.name, name);
+            assert!(!patch.has_macros);
+            let mml = patch.mml.as_ref().unwrap();
+            assert_eq!(
+                convert(&data, name, format, 0, "mml").unwrap(),
+                mml.as_bytes()
+            );
+            assert_eq!(
+                convert(mml.as_bytes(), "x.mml", None, 0, "dmp").unwrap(),
+                data
+            );
         }
     }
+}
+
+#[test]
+fn reads_several_patches() {
+    let data = sample("sample.opm");
+    let parsed = parse(&data, "sample.opm", None).unwrap();
+    let names: Vec<&str> = parsed.patches.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Test Instrument", "Warnings Test"]);
+    assert_eq!(parsed.patches[1].algorithm, 3);
+    assert_eq!(parsed.patches[1].feedback, 7);
+    assert!(!parsed.warnings.is_empty());
+    assert_eq!(
+        convert(&data, "sample.opm", None, 1, "tfi").unwrap()[..2],
+        [3, 7]
+    );
+}
+
+#[test]
+fn replaces_what_is_not_utf8() {
+    let mut data = b"@1 fm 0 0 ; x\x83\n".to_vec();
+    data.extend(b"0 0 0 0 0 0 0 0 0 0\n".repeat(4));
+    assert_eq!(
+        parse(&data, "x.mml", None).unwrap().patches[0].name,
+        "x\u{fffd}"
+    );
+}
+
+#[test]
+fn reports_errors() {
+    let data = sample("organ.dmp");
+    let message = |result: Result<Vec<u8>, Error>| result.unwrap_err().to_string();
+    assert!(message(convert(&data, "x", Some("nope"), 0, "tfi")).contains("nope"));
+    assert!(message(convert(&data, "x.dmp", None, 7, "tfi")).contains("out of range"));
+    assert!(message(convert(&data, "x.dmp", None, 0, "vgm")).contains("writing"));
+    assert!(message(convert(&data, "x\0", None, 0, "tfi")).contains("NUL"));
+    assert_eq!(
+        parse(&[], "x.dmp", None).unwrap_err().to_string(),
+        "Empty data"
+    );
 }

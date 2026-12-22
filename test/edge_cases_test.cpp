@@ -1,53 +1,25 @@
 // Malformed files, values out of range, and values a format can barely hold.
 
 #include "check.hpp"
-#include "ym2612_format/converter.hpp"
 #include "ym2612_format/detune.hpp"
 
 #include <cstring>
 
-using namespace ym2612_format;
-using Bytes = std::vector<uint8_t>;
-
 namespace {
-
-Bytes bytes(const std::string &s) { return {s.begin(), s.end()}; }
-
-void le(Bytes &out, uint32_t value, int size) {
-  for (int i = 0; i < size; ++i)
-    out.push_back(static_cast<uint8_t>(value >> (8 * i)));
-}
-
-void text(Bytes &out, const char *s) { out.insert(out.end(), s, s + std::strlen(s)); }
-
-ParseResult read(Format format, const Bytes &data) {
-  return parse_as(format, data.data(), data.size(), "name");
-}
-
-ParseResult read(Format format, const std::string &s) {
-  return read(format, bytes(s));
-}
-
-/// The only patch of a file, or a default one after a failed check.
-Patch single(const ParseResult &result) {
-  bool ok = is_ok(result) && get_ok(result).patches.size() == 1;
-  CHECK(ok);
-  return ok ? get_ok(result).patches[0] : Patch{};
-}
 
 // ---- Furnace module ----
 
 /// A module of the given version whose info block is `block` + `body`.
 Bytes module(uint16_t version, const char *block, const Bytes &body) {
   Bytes m;
-  text(m, "-Furnace module-");
-  le(m, version, 2);
-  le(m, 0, 2);
-  le(m, 32, 4); // info block offset
-  le(m, 0, 8);
-  text(m, block);
-  le(m, static_cast<uint32_t>(body.size()), 4);
-  m.insert(m.end(), body.begin(), body.end());
+  append(m, bytes("-Furnace module-"));
+  append(m, version, 2);
+  append(m, 0, 2);
+  append(m, 32, 4); // info block offset
+  append(m, 0, 8);
+  append(m, bytes(block));
+  append(m, static_cast<uint32_t>(body.size()), 4);
+  append(m, body);
   return m;
 }
 
@@ -56,34 +28,34 @@ Bytes module(uint16_t version, const char *block, const Bytes &body) {
 Bytes inf2(uint32_t count, std::vector<uint32_t> pointers) {
   Bytes b(8 + 4 + 1 + 4 + 2 + 2 + 4 + 1, 0);
   b.push_back(4); // element type: instruments
-  le(b, count, 4);
+  append(b, count, 4);
   for (uint32_t p : pointers)
-    le(b, p, 4);
+    append(b, p, 4);
   return b;
 }
 
 /// Version 127-239 info block with one instrument pointer.
 Bytes info(uint32_t pointer) {
   Bytes b(14, 0);
-  le(b, 1, 2); // instruments
+  append(b, 1, 2); // instruments
   b.resize(24 + 32 + 32 + 32 + 128 + 2 + 4 + 20, 0);
-  le(b, pointer, 4);
+  append(b, pointer, 4);
   return b;
 }
 
 /// An INS2 block with a name and one FM feature.
 Bytes ins2() {
   Bytes b;
-  text(b, "INS2");
-  le(b, 4 + 4 + 5 + 4 + 36, 4);
-  le(b, 200, 2); // format version
-  le(b, 1, 2);   // FM (OPN)
-  text(b, "NA");
-  le(b, 5, 2);
-  text(b, "Lead");
+  append(b, bytes("INS2"));
+  append(b, 4 + 4 + 5 + 4 + 36, 4);
+  append(b, 200, 2); // format version
+  append(b, 1, 2);   // FM (OPN)
+  append(b, bytes("NA"));
+  append(b, 5, 2);
+  append(b, bytes("Lead"));
   b.push_back(0);
-  text(b, "FM");
-  le(b, 36, 2);
+  append(b, bytes("FM"));
+  append(b, 36, 2);
   b.push_back(0xF4);
   b.push_back(0x25); // algorithm 2, feedback 5
   b.resize(b.size() + 34, 0);
@@ -103,7 +75,7 @@ void module_offsets() {
   auto with_instrument = [](Bytes file, const Bytes &instrument) {
     uint32_t at = static_cast<uint32_t>(file.size());
     std::memcpy(file.data() + file.size() - 4, &at, 4);
-    file.insert(file.end(), instrument.begin(), instrument.end());
+    append(file, instrument);
     return file;
   };
   for (const Bytes &file :
@@ -122,9 +94,7 @@ void furnace_limits() {
   for (int i = 0; i < 300; ++i)
     p.macros.volume.values.push_back(i % 100);
   p.macros.pitch.values = {-2000000, 0, 2000000};
-  auto written = serialize(Format::Fui, p);
-  CHECK(is_ok(written));
-  Patch back = single(read(Format::Fui, get_ok(written)));
+  Patch back = single(read(Format::Fui, write(Format::Fui, p)));
   CHECK(back.name == std::string(65534, 'x'));
   CHECK(back.macros.volume.values.size() == 255);
   CHECK(back.macros.volume.values.back() == 254 % 100);
@@ -134,17 +104,17 @@ void furnace_limits() {
 /// The format before version 127 of Furnace: one byte per parameter.
 void legacy_furnace_instrument() {
   Bytes b;
-  text(b, "-Furnace instr.-");
-  le(b, 100, 2);
-  le(b, 0, 2);
-  le(b, 32, 4); // INST block offset
-  le(b, 0, 8);
-  text(b, "INST");
-  le(b, 0, 4);
-  le(b, 100, 2);
+  append(b, bytes("-Furnace instr.-"));
+  append(b, 100, 2);
+  append(b, 0, 2);
+  append(b, 32, 4); // INST block offset
+  append(b, 0, 8);
+  append(b, bytes("INST"));
+  append(b, 0, 4);
+  append(b, 100, 2);
   b.push_back(1); // FM (OPN)
   b.push_back(0);
-  text(b, "Bell");
+  append(b, bytes("Bell"));
   b.push_back(0);
   for (uint8_t v : {4, 3, 2, 1, 4, 0, 0, 0}) // ALG FB FMS AMS
     b.push_back(v);
@@ -160,8 +130,16 @@ void legacy_furnace_instrument() {
   Patch p = single(read(Format::Fui, b));
   CHECK(p.name == "Bell" && p.algorithm == 4 && p.feedback == 3);
   CHECK(p.fms == 2 && p.ams == 1);
-  Operator op{.ar = 31, .dr = 5, .sr = 9, .rr = 7, .sl = 3, .tl = 20, .ks = 2,
-              .ml = 2, .dt = detune_from_linear(5), .am = true};
+  Operator op{.ar = 31,
+              .dr = 5,
+              .sr = 9,
+              .rr = 7,
+              .sl = 3,
+              .tl = 20,
+              .ks = 2,
+              .ml = 2,
+              .dt = detune_from_linear(5),
+              .am = true};
   CHECK(p.operators[0] == op);
   op.ssg_enable = true;
   CHECK(p.operators[1] == op);
@@ -224,9 +202,9 @@ void json_input() {
 void rym2612_ranges() {
   auto preset = [](const std::string &value) {
     std::string xml = "<x patchName=\"p\">";
-    for (const char *id : {"Algorithm", "Feedback", "AMS", "FMS", "LFO_Speed",
-                           "OP1AR", "OP1D1R", "OP1D2R", "OP1RR", "OP1D2L",
-                           "OP1TL", "OP1RS", "OP1MUL"})
+    for (const char *id :
+         {"Algorithm", "Feedback", "AMS", "FMS", "LFO_Speed", "OP1AR", "OP1D1R",
+          "OP1D2R", "OP1RR", "OP1D2L", "OP1TL", "OP1RS", "OP1MUL"})
       xml += "<PARAM id=\"" + std::string(id) + "\" value=\"" + value + "\"/>";
     return xml + "</x>";
   };
@@ -244,17 +222,11 @@ void rym2612_ranges() {
 
 const std::string kRow = "31 0 0 7 0 20 0 1 3 0\n";
 
-std::string write_mml(const Patch &p) {
-  auto written = serialize_text(Format::Mml, p);
-  CHECK(is_ok(written));
-  return is_ok(written) ? get_ok(written) : std::string{};
-}
-
 void mml() {
   Patch p;
   p.name = "a\r\n@2 fm ; b";
   p.macros.pitch.values = {INT32_MIN, INT32_MAX, 0};
-  auto back = read(Format::Mml, write_mml(p));
+  auto back = read(Format::Mml, write(Format::Mml, p));
   CHECK(single(back).name == "a  @2 fm ; b");
 
   auto result = read(Format::Mml, "@7 fm 1 2 ; short\n" + kRow + "@8 fm 1 2\n" +
@@ -267,10 +239,10 @@ void mml() {
 void opm_panning() {
   for (const char *pan : {"0", "64", "128", "192"}) {
     std::string row = ": 31 0 0 7 0 20 0 1 3 0 0\n";
-    Patch p = single(read(Format::Opm, "//MiOPMdrv\n@:0 x\nCH: " +
-                                           std::string(pan) +
-                                           " 5 4 0 0 120 0\nM1" + row + "C1" +
-                                           row + "M2" + row + "C2" + row));
+    Patch p =
+        single(read(Format::Opm, "//MiOPMdrv\n@:0 x\nCH: " + std::string(pan) +
+                                     " 5 4 0 0 120 0\nM1" + row + "C1" + row +
+                                     "M2" + row + "C2" + row));
     CHECK(p.left && p.right);
   }
 }
@@ -307,10 +279,9 @@ void damaged_files() {
   p.macros.pitch.values = {-300, 5, 70000};
   p.operator_macros[2].tl.values = {1, 2, 3};
   for (const auto &info : all_formats()) {
-    auto written = serialize(info.format, p);
-    if (!is_ok(written))
+    if (!info.can_write)
       continue;
-    const Bytes &file = get_ok(written);
+    const Bytes file = write(info.format, p);
     auto try_read = [&](const Bytes &data) {
       auto result = parse(data.data(), data.size(), info.format);
       if (is_ok(result))
@@ -341,6 +312,5 @@ int main() {
   dmp_second_detune();
   incomplete_deflate_code();
   damaged_files();
-  std::cout << (failures ? "FAILED\n" : "ok\n");
-  return failures != 0;
+  return finish();
 }

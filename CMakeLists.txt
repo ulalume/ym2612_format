@@ -80,25 +80,15 @@ endif()
 # --- Tests ---
 if(YM2612_FORMAT_BUILD_TESTS)
   enable_testing()
-
-  add_executable(ym2612_format_test test/roundtrip_test.cpp)
-  target_link_libraries(ym2612_format_test PRIVATE ym2612_format)
-  target_compile_definitions(ym2612_format_test PRIVATE
-    TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test"
-    SAMPLE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sample"
-  )
-
-  add_test(NAME roundtrip_test COMMAND ym2612_format_test)
-
-  add_executable(ym2612_format_edge_cases_test test/edge_cases_test.cpp)
-  target_link_libraries(ym2612_format_edge_cases_test PRIVATE ym2612_format)
-  add_test(NAME edge_cases_test COMMAND ym2612_format_edge_cases_test)
-
-  add_executable(ym2612_format_c_api_test test/c_api_test.cpp)
-  target_link_libraries(ym2612_format_c_api_test PRIVATE ym2612_format)
-  target_compile_definitions(ym2612_format_c_api_test PRIVATE
-    TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test"
-  )
-
-  add_test(NAME c_api_test COMMAND ym2612_format_c_api_test)
+  foreach(test formats vgm edge_cases c_api)
+    add_executable(ym2612_format_${test}_test test/${test}_test.cpp)
+    target_link_libraries(ym2612_format_${test}_test PRIVATE ym2612_format)
+    add_test(NAME ${test}_test COMMAND ym2612_format_${test}_test)
+  endforeach()
+  if(YM2612_FORMAT_BUILD_CLI)
+    add_test(NAME cli_test COMMAND ${CMAKE_COMMAND}
+      -DCLI=$<TARGET_FILE:ym2612_convert>
+      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_test
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/cli_test.cmake)
+  endif()
 endif()
