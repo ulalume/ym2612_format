@@ -1,4 +1,4 @@
-// Reading and writing bytes.
+// Reading, writing and inflating bytes.
 #pragma once
 
 #include <algorithm>
@@ -60,5 +60,10 @@ inline void append(Bytes &out, uint32_t value, size_t size) {
   for (size_t i = 0; i < size; ++i)
     out.push_back(static_cast<uint8_t>(value >> (8 * i)));
 }
+
+enum class Deflate { Zlib, Raw };
+
+/// The inflated data; empty when it is damaged or larger than 256 MB.
+Bytes inflate(ByteView data, Deflate format);
 
 } // namespace ym2612_format

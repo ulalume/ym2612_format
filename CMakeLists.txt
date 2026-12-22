@@ -34,14 +34,14 @@ endif()
 
 # --- Library ---
 add_library(ym2612_format STATIC
+  src/bytes.cpp
   src/c_api.cpp
   src/converter.cpp
   src/ctrmml.cpp
   src/dmf.cpp
   src/dmp.cpp
   src/fields.cpp
-  src/fui.cpp
-  src/fur.cpp
+  src/furnace.cpp
   src/gin.cpp
   src/ginpkg.cpp
   src/opm.cpp

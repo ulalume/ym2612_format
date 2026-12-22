@@ -25,18 +25,23 @@ inline std::string numbered_name(const std::string &file, const char *fallback,
 }
 
 ParseResult parse_dat(const Source &in);
+ParseResult parse_dmf(const Source &in);
 ParseResult parse_dmp(const Source &in);
 ParseResult parse_eif(const Source &in);
+ParseResult parse_fui(const Source &in);
+ParseResult parse_fur(const Source &in);
 ParseResult parse_ins(const Source &in);
 ParseResult parse_spat(const Source &in);
 ParseResult parse_tfi(const Source &in);
 ParseResult parse_tyi(const Source &in);
 ParseResult parse_vgi(const Source &in);
+ParseResult parse_vgm(const Source &in);
 ParseResult parse_y12(const Source &in);
 
 // Writers get a patch whose values are all in range.
 Bytes write_dmp(const Patch &patch);
 Bytes write_eif(const Patch &patch);
+Bytes write_fui(const Patch &patch);
 Bytes write_spat(const Patch &patch);
 Bytes write_tfi(const Patch &patch);
 Bytes write_tyi(const Patch &patch);

@@ -5,14 +5,10 @@
 #include "text.hpp"
 
 #include "ym2612_format/ctrmml.hpp"
-#include "ym2612_format/dmf.hpp"
-#include "ym2612_format/fui.hpp"
-#include "ym2612_format/fur.hpp"
 #include "ym2612_format/gin.hpp"
 #include "ym2612_format/ginpkg.hpp"
 #include "ym2612_format/opm.hpp"
 #include "ym2612_format/rym2612.hpp"
-#include "ym2612_format/vgm.hpp"
 
 namespace ym2612_format {
 
@@ -50,18 +46,17 @@ Entry entry(Format format, const char *name, const char *extension,
 /// those that only size and value ranges give away, the loosest (DMP) last.
 const std::vector<Entry> &entries() {
   static const std::vector<Entry> list = {
-      entry(Format::Vgm, "VGM/VGZ register log", "vgm", read<vgm::parse>,
-            nullptr, false, {"vgz"}),
-      entry(Format::Dmf, "DefleMask Module", "dmf", read<dmf::parse>),
-      entry(Format::Fui, "Furnace Instrument", "fui", read<fui::parse>,
-            write<fui::serialize>),
+      entry(Format::Vgm, "VGM/VGZ register log", "vgm", parse_vgm, nullptr,
+            false, {"vgz"}),
+      entry(Format::Dmf, "DefleMask Module", "dmf", parse_dmf),
+      entry(Format::Fui, "Furnace Instrument", "fui", parse_fui, write_fui),
       entry(Format::Gin, "GIN (JSON)", "gin", read<gin::parse>,
             write<gin::serialize>),
       entry(Format::Ginpkg, "GINPKG (ZIP)", "ginpkg", read<ginpkg::parse>),
       entry(Format::Rym2612, "RYM2612 Preset", "rym2612", read<rym2612::parse>),
       entry(Format::Mml, "ctrmml", "mml", read<ctrmml::parse>,
             write<ctrmml::serialize>, kText),
-      entry(Format::Fur, "Furnace Module", "fur", read<fur::parse>),
+      entry(Format::Fur, "Furnace Module", "fur", parse_fur),
       entry(Format::Opm, "VOPM/MiOPMdrv", "opm", read<opm::parse>, nullptr,
             kText),
       entry(Format::Ins, "MVS Tracker MD", "ins", parse_ins),
