@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ym2612_format VERSION 0.4.1 LANGUAGES CXX)
+project(ym2612_format VERSION 0.4.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,12 +10,7 @@ option(YM2612_FORMAT_BUILD_CLI "Build the CLI tool" ON)
 option(YM2612_FORMAT_BUILD_TESTS "Build tests" OFF)
 
 # --- Dependencies ---
-include(FetchContent)
-
-set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
-
-# miniz 3.1.2 amalgamation, vendored in third_party/miniz.
-enable_language(C)
+# miniz 3.1.2 amalgamation
 add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniz>
