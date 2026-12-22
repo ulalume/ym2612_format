@@ -4,92 +4,59 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  workflow_call: # release.yml packages what this builds
 
 jobs:
   build:
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            target: arm64
-            os_name: macos
-            rust: true
-          - os: macos-15
-            target: x86_64
-            os_name: macos
-          - os: ubuntu-22.04
-            target: x86_64
-            os_name: linux
-            rust: true
-          - os: ubuntu-22.04
-            target: aarch64
-            os_name: linux
-          - os: windows-2022
-            target: x86_64
-            os_name: windows
-            rust: true
-          - os: windows-2022
-            target: aarch64
-            os_name: windows
+          - { name: macos-arm64, os: macos-15, args: -DCMAKE_OSX_ARCHITECTURES=arm64, native: true }
+          - { name: macos-x64, os: macos-15, args: -DCMAKE_OSX_ARCHITECTURES=x86_64 }
+          - { name: linux-x64, os: ubuntu-22.04, native: true }
+          - { name: linux-arm64, os: ubuntu-22.04, args: -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ }
+          - { name: windows-x64, os: windows-2022, args: -A x64, native: true }
+          - { name: windows-arm64, os: windows-2022, args: -A ARM64 }
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Install Linux cross-compiler
-        if: matrix.os == 'ubuntu-22.04' && matrix.target == 'aarch64'
-        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+      - name: Install the cross compiler
+        if: matrix.name == 'linux-arm64'
+        run: sudo apt-get update && sudo apt-get install -y g++-aarch64-linux-gnu
 
-      # --- Configure ---
-      - name: Configure (macOS)
-        if: matrix.os == 'macos-15'
-        run: |
-          cmake -S . -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.target }}
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYM2612_FORMAT_BUILD_TESTS=ON ${{ matrix.args }}
 
-      - name: Configure (Linux x64)
-        if: matrix.os == 'ubuntu-22.04' && matrix.target == 'x86_64'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-
-      - name: Configure (Linux aarch64)
-        if: matrix.os == 'ubuntu-22.04' && matrix.target == 'aarch64'
-        run: |
-          cmake -S . -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_SYSTEM_NAME=Linux \
-            -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
-            -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
-            -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++
-
-      - name: Configure (Windows x64)
-        if: matrix.os == 'windows-2022' && matrix.target == 'x86_64'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -A x64
-
-      - name: Configure (Windows ARM64)
-        if: matrix.os == 'windows-2022' && matrix.target == 'aarch64'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -A ARM64
-
-      # --- Build ---
       - name: Build
         run: cmake --build build --config Release
 
-      - name: Verify binary exists (unix)
-        if: matrix.os != 'windows-2022'
-        run: test -f build/ym2612_convert && echo "OK"
+      - name: Test
+        if: matrix.native
+        run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Verify binary exists (windows)
-        if: matrix.os == 'windows-2022'
-        shell: pwsh
-        run: |
-          if (Test-Path "build/Release/ym2612_convert.exe") { Write-Host "OK" } else { throw "Binary not found" }
-
-      # --- Rust crate (native targets only) ---
-      - name: Install Rust
-        if: matrix.rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Test Rust crate
-        if: matrix.rust
+      - name: Test the Rust crate
+        if: matrix.native
         run: cargo test --manifest-path rust/ym2612-format/Cargo.toml
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            build/ym2612_convert
+            build/Release/ym2612_convert.exe
+          if-no-files-found: error
+
+  sanitizers:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DYM2612_FORMAT_BUILD_TESTS=ON -DYM2612_FORMAT_BUILD_CLI=OFF
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
