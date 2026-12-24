@@ -3,6 +3,7 @@
 
 #include "check.hpp"
 #include "ym2612_format/detune.hpp"
+#include "ym2612_format/ginpkg.hpp"
 
 #include <miniz.h>
 
@@ -435,22 +436,22 @@ void gin() {
   CHECK(single(read(Format::Gin, text)) == with_macro);
 }
 
+Bytes package(std::vector<std::pair<std::string, std::string>> entries) {
+  mz_zip_archive archive{};
+  CHECK(mz_zip_writer_init_heap(&archive, 0, 0));
+  for (const auto &[name, content] : entries)
+    CHECK(mz_zip_writer_add_mem(&archive, name.c_str(), content.data(),
+                                content.size(), MZ_BEST_SPEED));
+  void *data = nullptr;
+  size_t size = 0;
+  CHECK(mz_zip_writer_finalize_heap_archive(&archive, &data, &size));
+  Bytes out(static_cast<uint8_t *>(data), static_cast<uint8_t *>(data) + size);
+  mz_free(data);
+  mz_zip_writer_end(&archive);
+  return out;
+}
+
 void ginpkg() {
-  auto package = [](std::vector<std::pair<std::string, std::string>> entries) {
-    mz_zip_archive archive{};
-    CHECK(mz_zip_writer_init_heap(&archive, 0, 0));
-    for (const auto &[name, content] : entries)
-      CHECK(mz_zip_writer_add_mem(&archive, name.c_str(), content.data(),
-                                  content.size(), MZ_BEST_SPEED));
-    void *data = nullptr;
-    size_t size = 0;
-    CHECK(mz_zip_writer_finalize_heap_archive(&archive, &data, &size));
-    Bytes out(static_cast<uint8_t *>(data),
-              static_cast<uint8_t *>(data) + size);
-    mz_free(data);
-    mz_zip_writer_end(&archive);
-    return out;
-  };
   CHECK(single(read(Format::Ginpkg, package({{"current.gin", gin_text()}})))
             .name == "name_current");
   CHECK(!is_ok(read(Format::Ginpkg, package({{"other.gin", gin_text()}}))));
@@ -473,6 +474,81 @@ void ginpkg() {
     CHECK(get_ok(result).warnings ==
           std::vector<std::string>{"Missing snapshot b.gin"});
   }
+}
+
+Ginpkg reread(const Bytes &data) {
+  auto result = read_ginpkg(data.data(), data.size());
+  CHECK(is_ok(result));
+  return is_ok(result) ? get_ok(result) : Ginpkg{};
+}
+
+/// The uuid, timestamp, comment and patch name of each version.
+std::string history(const Ginpkg &package) {
+  std::string text;
+  for (const auto &version : package.versions)
+    text +=
+        version.uuid.substr(0, 2) + "," + version.timestamp + "," +
+        version.comment + "," +
+        (version.gin.empty() ? ""
+                             : single(read(Format::Gin, version.gin)).name) +
+        " ";
+  return text;
+}
+
+void ginpkg_history() {
+  Ginpkg saved;
+  for (const char *time : {"T1", "T2", "T3"}) {
+    Patch patch = sample();
+    patch.name = std::string("at ") + time;
+    saved.save(patch, time);
+  }
+  saved.versions[1].comment = "second";
+  auto written = write_ginpkg(saved);
+  CHECK(is_ok(written));
+  const Ginpkg back = reread(get_ok(written));
+  CHECK(back.timestamp == "T3");
+  CHECK(single(read(Format::Gin, back.gin)).name == "at T3");
+  CHECK(back.versions.size() == 2);
+  if (back.versions.size() != 2)
+    return;
+  const auto &uuid = back.versions[0].uuid;
+  CHECK(uuid.size() == 32);
+  CHECK(uuid.find_first_not_of("0123456789abcdef") == uuid.npos);
+  CHECK(uuid != back.versions[1].uuid);
+  CHECK(back.versions[0].timestamp == "T1" && back.versions[0].comment.empty());
+  CHECK(back.versions[1].timestamp == "T2" &&
+        back.versions[1].comment == "second");
+  CHECK(single(read(Format::Gin, back.versions[0].gin)).name == "at T1");
+  CHECK(read(Format::Ginpkg, get_ok(written)).index() == 0);
+
+  // Versions without a place in the history, and a history that is damaged.
+  const std::string a(32, 'a'), b(32, 'b');
+  std::vector<std::pair<std::string, std::string>> files = {
+      {"current.gin", gin_text()},
+      {b + ".gin", gin_text()},
+      {a + ".gin", gin_text()},
+      {"__MACOSX/._current.gin", "none"},
+      {"short.gin", "none"}};
+  CHECK(history(reread(package(files))) == "bb,,,name aa,,,name ");
+  auto with_history = [&](const std::string &text) {
+    auto all = files;
+    all.emplace_back("history.json", text);
+    return history(reread(package(all)));
+  };
+  CHECK(with_history("{\"versions\": [{") == "bb,,,name aa,,,name ");
+  CHECK(with_history("{\"versions\": 1}") == "bb,,,name aa,,,name ");
+  CHECK(with_history("{\"versions\": [{\"uuid\": \"" + b +
+                     "\", \"timestamp\": 1, \"comment\": \"c\"}, "
+                     "{\"uuid\": \"dd\"}]}") == "aa,,,name bb,,c,name dd,,, ");
+
+  // A patch without a time gets that of the save that makes it a version.
+  Ginpkg untimed = reread(package({{"current.gin", gin_text()}}));
+  untimed.save(sample(), "T9");
+  CHECK(untimed.versions.size() == 1 && untimed.versions[0].timestamp == "T9");
+
+  CHECK(!is_ok(read_ginpkg(nullptr, 0)));
+  const Bytes text = bytes("not a zip");
+  CHECK(!is_ok(read_ginpkg(text.data(), text.size())));
 }
 
 // ---- Text formats ----
@@ -680,6 +756,7 @@ int main() {
   macros();
   gin();
   ginpkg();
+  ginpkg_history();
   mml();
   mml_pitch();
   opm();

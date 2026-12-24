@@ -23,7 +23,7 @@ A library and CLI for converting YM2612 FM instrument patch files between format
 | `.ins`     | MVS Tracker MD     |  o   |       |        | `MVSI1` + name + 25-byte register dump; no SSG-EG |
 | `.vgm` / `.vgz` | VGM register log | o |       |        | Reconstructs FM instruments from YM2612 writes |
 | `.gin`     | GIN (JSON)         |  o   |   o   |   o    |                                            |
-| `.ginpkg`  | GINPKG (ZIP)       |  o   |       |        | Extracts all versions                      |
+| `.ginpkg`  | GINPKG (ZIP)       |  o   |       |        | Extracts all versions; written with the C++ API |
 
 Instrument macros (volume, arpeggio, pitch, per-operator TL/AR, etc.) are read/written in FUI, FUR, and GIN. MML export includes pitch macros as commented `@M` definitions.
 

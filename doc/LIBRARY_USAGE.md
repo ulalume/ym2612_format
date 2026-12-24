@@ -29,6 +29,21 @@ else
 
 `all_formats()` returns a `FormatInfo` for every format; each entry's `aliases` field lists additional extensions beyond its primary `extension` (e.g. VGM's `extension` is `vgm` with `aliases` `["vgz"]`).
 
+`parse()` gives a patch for every version in a `.ginpkg`. To add a version, read and write the package itself:
+
+```cpp
+#include <ym2612_format/ginpkg.hpp>
+
+GinpkgResult read = read_ginpkg(data, size);
+if (is_ok(read)) {
+  Ginpkg package = get_ok(read);
+  package.save(patch, "2026-12-23T10:20:30Z");
+  SerializeResult bytes = write_ginpkg(package);
+}
+```
+
+An empty `Ginpkg` starts a new package.
+
 ## C API
 
 Header: `include/ym2612_format/c_api.h`. All returned memory is malloc'd; free it with `ym2612_free`. There is no global state.

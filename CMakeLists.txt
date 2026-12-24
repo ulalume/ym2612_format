@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ym2612_format VERSION 0.5.0 LANGUAGES C CXX)
+project(ym2612_format VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +28,7 @@ add_library(ym2612_format STATIC
   src/fields.cpp
   src/furnace.cpp
   src/gin.cpp
+  src/ginpkg.cpp
   src/json.cpp
   src/opm.cpp
   src/register_dumps.cpp
