@@ -31,6 +31,7 @@ public:
   /// line.
   std::string dump(bool indented) const;
 
+  bool is_string() const;
   bool boolean() const;
   /// Fractions are cut off, and values are limited to low-high.
   int32_t integer(int32_t low, int32_t high) const;

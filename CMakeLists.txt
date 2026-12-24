@@ -28,6 +28,7 @@ add_library(ym2612_format STATIC
   src/fields.cpp
   src/furnace.cpp
   src/gin.cpp
+  src/ginpkg.cpp
   src/json.cpp
   src/opm.cpp
   src/register_dumps.cpp

@@ -1,16 +1,13 @@
-// GIN, a patch as JSON, and GINPKG, a ZIP archive with a patch and its history.
+// GIN, a patch as JSON.
 //
-// GIN leaves out what belongs to playback: DAC, LFO switch and rate, speakers,
+// It leaves out what belongs to playback: DAC, LFO switch and rate, speakers,
 // and the operators' key-on switches. Files that hold them are read without.
 #include "fields.hpp"
 #include "formats.hpp"
 #include "json.hpp"
 #include "macros.hpp"
 
-#include <miniz.h>
-
-#include <memory>
-#include <optional>
+#include <algorithm>
 #include <stdexcept>
 
 namespace ym2612_format {
@@ -169,82 +166,6 @@ Bytes write_gin(const Patch &patch) {
     json["macros"] = std::move(macros);
   const std::string text = Json(std::move(json)).dump(true);
   return {text.begin(), text.end()};
-}
-
-// ---- GINPKG ----
-// current.gin is the patch. history.json names the older versions, each in
-// <uuid>.gin, with their timestamps.
-
-ParseResult parse_ginpkg(const Source &in) {
-  mz_zip_archive archive{};
-  if (!mz_zip_reader_init_mem(&archive, in.data.data(), in.data.size(), 0))
-    return Error{"Failed to open GINPKG as ZIP"};
-  std::unique_ptr<mz_zip_archive, void (*)(mz_zip_archive *)> close(
-      &archive, [](mz_zip_archive *a) { mz_zip_reader_end(a); });
-
-  auto read_entry = [&](const std::string &name) -> std::optional<Bytes> {
-    size_t size = 0;
-    auto *data = static_cast<uint8_t *>(
-        mz_zip_reader_extract_file_to_heap(&archive, name.c_str(), &size, 0));
-    if (!data)
-      return std::nullopt;
-    Bytes bytes(data, data + size);
-    mz_free(data);
-    return bytes;
-  };
-
-  std::vector<Patch> patches;
-  auto add = [&](const Bytes &data, std::string timestamp) {
-    ParseResult result = parse_gin({data, in.name, in.chosen});
-    if (is_ok(result)) {
-      // The timestamp becomes part of file names.
-      std::replace(timestamp.begin(), timestamp.end(), ':', '-');
-      patches.push_back(get_ok(result).patches[0]);
-      patches.back().name += "_" + timestamp;
-    }
-    return result;
-  };
-
-  auto current = read_entry("current.gin");
-  if (!current)
-    return Error{"GINPKG missing current.gin"};
-
-  std::vector<std::string> warnings;
-  std::string current_timestamp = "current";
-  std::vector<std::pair<std::string, std::string>> versions; // uuid, timestamp
-  if (auto history = read_entry("history.json")) {
-    auto text = [](const Json *json, const char *key) {
-      auto *value = json ? json->find(key) : nullptr;
-      return value ? value->string() : std::string{};
-    };
-    try {
-      const Json json = Json::parse(as_text(*history));
-      if (auto timestamp = text(json.find("current"), "timestamp");
-          !timestamp.empty())
-        current_timestamp = timestamp;
-      if (auto *list = json.find("versions"))
-        for (const Json &version : list->array())
-          versions.emplace_back(text(&version, "uuid"),
-                                text(&version, "timestamp"));
-    } catch (const std::exception &e) {
-      warnings.push_back(std::string("Failed to parse history.json: ") +
-                         e.what());
-    }
-  }
-
-  auto result = add(*current, current_timestamp);
-  if (!is_ok(result))
-    return Error{"Failed to parse current.gin: " + get_error(result).message};
-  for (const auto &[uuid, timestamp] : versions) {
-    if (uuid.empty() || timestamp.empty())
-      continue;
-    auto snapshot = read_entry(uuid + ".gin");
-    if (!snapshot)
-      warnings.push_back("Missing snapshot " + uuid + ".gin");
-    else if (!is_ok(add(*snapshot, timestamp)))
-      warnings.push_back("Failed to parse snapshot " + uuid + ".gin");
-  }
-  return ParseOk{std::move(patches), std::move(warnings)};
 }
 
 } // namespace ym2612_format

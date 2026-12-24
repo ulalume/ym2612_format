@@ -14,6 +14,10 @@ template <class T> const T &Json::get(const char *error) const {
   throw std::runtime_error(error);
 }
 
+bool Json::is_string() const {
+  return std::holds_alternative<std::string>(value_);
+}
+
 bool Json::boolean() const { return get<bool>("not a bool"); }
 
 const std::string &Json::string() const {
