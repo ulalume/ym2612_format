@@ -4,6 +4,7 @@
 #include "ym2612_format/detune.hpp"
 
 #include <cstring>
+#include <map>
 
 namespace {
 
@@ -76,8 +77,8 @@ void module_offsets() {
     const uint32_t at = uint32_t(int(file.size()) + distance);
     std::memcpy(file.data() + 20, &at, 4);
     ParseResult result = read(Format::Fur, file);
-    CHECK(!is_ok(result) && get_error(result).message.find("out of range") !=
-                                std::string::npos);
+    CHECK(!is_ok(result) &&
+          get_error(result).message.find("out of range") != std::string::npos);
   }
 
   auto with_instrument = [](Bytes file, const Bytes &instrument) {
@@ -138,6 +139,67 @@ void furnace_limits() {
   };
   CHECK(size_with({-32768, 32767}) == size_with({-129, 0}));
   CHECK(size_with({-32768, 32768}) == size_with({-129, 0}) + 4);
+
+  // Both zeros of the detune
+  for (uint8_t detune = 0; detune < 8; ++detune) {
+    p.operators[0].dt = detune;
+    CHECK(single(read(Format::Fui, write(Format::Fui, p))).operators[0].dt ==
+          detune);
+  }
+}
+
+/// Appends `count` numbers, all `other` but those given by index.
+void column(Bytes &out, int count, int size, int other,
+            const std::map<int, int> &values = {}) {
+  for (int i = 0; i < count; ++i) {
+    auto found = values.find(i);
+    append(out, uint64_t(found == values.end() ? other : found->second), size);
+  }
+}
+
+/// What follows the FM parameters in version 100.
+Bytes legacy_macros() {
+  Bytes b(4 + 24 + 16, 0);
+  // Volume, arpeggio, duty, wave, pitch, extra 1-3
+  column(b, 8, 4, 0, {{0, 3}, {1, 2}, {4, 1}}); // lengths
+  column(b, 8, 4, -1, {{0, 1}});                // loops
+  column(b, 4, 1, 0, {{0, 1}});                 // fixed arpeggio
+  for (int value : {127, 60, 5, 48, 50, -100})
+    append(b, uint64_t(value), 4);
+  // Algorithm, feedback, FMS, AMS
+  column(b, 4, 4, 0, {{0, 1}});
+  column(b, 4, 4, -1);
+  column(b, 12, 1, 0, {{8, 1}}); // types of both groups; bit 0 is no type
+  append(b, 7, 4);
+  // AM AR DR MULT RR SL TL DT2 RS DT D2R SSG of each operator
+  const std::map<int, int> lengths[4] = {{{6, 2}}, {{1, 1}, {7, 1}}};
+  for (const auto &length : lengths) {
+    column(b, 12, 4, 0, length);
+    column(b, 12, 4, -1);
+    column(b, 12, 1, 0);
+  }
+  append(b, hex("7F 00 1E 03"));
+  // Release points
+  column(b, 12, 4, -1, {{0, 2}});
+  column(b, 4 * 12, 4, -1, {{12 + 1, 0}});
+  // DAM DVB EGT KSL SUS VIB WS KSR
+  for (int i = 0; i < 4; ++i) {
+    column(b, 8, 4, 0, {{2, i}});
+    column(b, 2 * 8, 4, -1);
+    column(b, 8, 1, 0);
+  }
+  append(b, hex("01 01 01 01 01 01"));
+  b.resize(b.size() + 8 + 1 + 8, 0); // OPL drums, sample map, Namco 163
+  // Left and right panning, phase reset, extra 4-8
+  column(b, 8, 4, 0, {{0, 1}, {4, 1}});
+  column(b, 2 * 8, 4, -1);
+  column(b, 8, 1, 0);
+  append(b, 2, 4);
+  append(b, 9, 4);
+  b.resize(b.size() + 44 + 2 + 17, 0); // FDS, OPZ, wavetable synthesizer
+  column(b, 19, 1, 0, {{3, 1}});       // modes, without one for arpeggio
+  b.resize(b.size() + 1 + 32, 0);      // C64, MultiPCM
+  return b;
 }
 
 /// The format before version 127 of Furnace: one byte per parameter.
@@ -158,15 +220,16 @@ void legacy_furnace_instrument() {
   for (uint8_t v : {4, 3, 2, 1, 4, 0, 0, 0}) // ALG FB FMS AMS
     b.push_back(v);
   for (uint8_t ssg : {0, 8, 10, 15}) {
-    // AM AR DR ML RR SL TL DT2 - DT D2R SSG
-    for (uint8_t v : {1, 31, 5, 2, 7, 3, 20, 0, 0, 5, 9})
+    // AM AR DR MULT RR SL TL DT2 RS DT D2R SSG
+    for (uint8_t v : {1, 31, 5, 2, 7, 3, 20, 3, 2, 5, 9})
       b.push_back(v);
     b.push_back(ssg);
-    for (uint8_t v : {0, 0, 0, 2}) // DAM DVB EGT KSL
+    for (uint8_t v : {1, 1, 1, 1}) // DAM DVB EGT KSL
       b.push_back(v);
     b.resize(b.size() + 16, 0);
   }
   Patch p = single(read(Format::Fui, b));
+  CHECK(!p.has_macros());
   CHECK(p.name == "Bell" && p.algorithm == 4 && p.feedback == 3);
   CHECK(p.fms == 2 && p.ams == 1);
   Operator op{.ar = 31,
@@ -186,6 +249,24 @@ void legacy_furnace_instrument() {
   CHECK(p.operators[2] == op);
   op.ssg = 7;
   CHECK(p.operators[3] == op);
+
+  append(b, legacy_macros());
+  Patch expected = p;
+  expected.macros.volume.values = {127, 60, 5};
+  expected.macros.volume.loop = 1;
+  expected.macros.volume.release = 2;
+  // Fixed notes, and back to the note that is played
+  expected.macros.arpeggio.values = {48 + (1 << 30), 50 + (1 << 30), 0};
+  expected.macros.pitch.values = {-100};
+  expected.macros.pitch.mode = 1;
+  expected.macros.algorithm.values = {7};
+  expected.macros.pan_left.values = {2};
+  expected.operator_macros[0].tl.values = {0, 127};
+  expected.operator_macros[1].ar.values = {30};
+  expected.operator_macros[1].ar.release = 0;
+  CHECK(single(read(Format::Fui, b)) == expected);
+  for (size_t size = 0; size < b.size(); size += 7)
+    read(Format::Fui, Bytes(b.begin(), b.begin() + ptrdiff_t(size)));
 }
 
 // ---- JSON ----

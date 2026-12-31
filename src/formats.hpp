@@ -54,5 +54,7 @@ Bytes write_tfi(const Patch &patch);
 Bytes write_tyi(const Patch &patch);
 Bytes write_vgi(const Patch &patch);
 Bytes write_y12(const Patch &patch);
+/// See serialize_over().
+Bytes write_fui_over(const Patch &patch, ByteView file);
 
 } // namespace ym2612_format

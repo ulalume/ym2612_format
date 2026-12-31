@@ -131,6 +131,13 @@ SerializeResult serialize(Format format, const Patch &patch) {
   return e.write(in_range(patch));
 }
 
+SerializeResult serialize_over(Format format, const Patch &patch,
+                               const uint8_t *data, size_t size) {
+  if (format == Format::Fui)
+    return write_fui_over(in_range(patch), {data, size});
+  return serialize(format, patch);
+}
+
 SerializeTextResult serialize_text(Format format, const Patch &patch) {
   const Entry &e = find(format);
   if (!e.write || !e.info.is_text)

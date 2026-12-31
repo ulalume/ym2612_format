@@ -27,6 +27,12 @@ else
   std::cerr << get_error(result).message << "\n";
 ```
 
+To write a patch back to the file it was read from, use `serialize_over()`. In `.fui`, what the file holds beyond a patch stays:
+
+```cpp
+SerializeResult bytes = serialize_over(Format::Fui, patch, data, size);
+```
+
 `all_formats()` returns a `FormatInfo` for every format; each entry's `aliases` field lists additional extensions beyond its primary `extension` (e.g. VGM's `extension` is `vgm` with `aliases` `["vgz"]`).
 
 `parse()` gives a patch for every version in a `.ginpkg`. To add a version, read and write the package itself:

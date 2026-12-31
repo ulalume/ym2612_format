@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15, args: -DCMAKE_OSX_ARCHITECTURES=arm64, native: true }
-          - { name: macos-x64, os: macos-15, args: -DCMAKE_OSX_ARCHITECTURES=x86_64 }
+          - { name: macos-arm64, os: macos-15-intel, args: -DCMAKE_OSX_ARCHITECTURES=arm64 }
+          - { name: macos-x64, os: macos-15-intel, args: -DCMAKE_OSX_ARCHITECTURES=x86_64, native: true }
           - { name: linux-x64, os: ubuntu-22.04, native: true }
           - { name: linux-arm64, os: ubuntu-22.04, args: -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ }
           - { name: windows-x64, os: windows-2022, args: -A x64, native: true }

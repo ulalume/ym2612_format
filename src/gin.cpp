@@ -35,10 +35,9 @@ constexpr struct {
   const char *key;
   uint8_t Macro::*value;
 } kMacroKeys[] = {
-    {"loop", &Macro::loop},
-    {"release", &Macro::release},
-    {"speed", &Macro::speed},
-    {"delay", &Macro::delay},
+    {"loop", &Macro::loop},   {"release", &Macro::release},
+    {"speed", &Macro::speed}, {"delay", &Macro::delay},
+    {"mode", &Macro::mode},
 };
 
 uint8_t byte(const Json &json) { return uint8_t(json.integer(0, 255)); }
@@ -70,6 +69,8 @@ Macro read_macro(const Json &json) {
       macro.*value = byte(*number);
   if (auto *type = json.find("type"))
     macro.type = static_cast<MacroType>(type->integer(0, 2));
+  if (auto *instant = json.find("instant_release"))
+    macro.instant_release = instant->boolean();
   return macro;
 }
 
@@ -81,13 +82,15 @@ Json write_macro(const Macro &macro) {
       json[key] = macro.*value;
   if (macro.type != MacroType::Sequence)
     json["type"] = static_cast<int>(macro.type);
+  if (macro.instant_release)
+    json["instant_release"] = true;
   return json;
 }
 
 template <class Macros, size_t N>
 Macros read_macros(const Json &json, const MacroField<Macros> (&fields)[N]) {
   Macros macros;
-  for (auto [name, member] : fields)
+  for (auto [code, name, member] : fields)
     if (auto *macro = json.find(name))
       macros.*member = read_macro(*macro);
   return macros;
@@ -96,7 +99,7 @@ Macros read_macros(const Json &json, const MacroField<Macros> (&fields)[N]) {
 template <class Macros, size_t N>
 Json write_macros(const Macros &macros, const MacroField<Macros> (&fields)[N]) {
   Json::Object json;
-  for (auto [name, member] : fields)
+  for (auto [code, name, member] : fields)
     if (!(macros.*member).empty())
       json[name] = write_macro(macros.*member);
   return json;

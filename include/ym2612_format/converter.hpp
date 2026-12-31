@@ -29,6 +29,11 @@ ParseResult parse_as(Format format, const uint8_t *data, size_t size,
 /// Serialize a patch to a specific format.
 SerializeResult serialize(Format format, const Patch &patch);
 
+/// Serialize a patch to replace `data`, a file of the same format. What `data`
+/// holds beyond a patch stays as it is, in .fui; other formats have nothing.
+SerializeResult serialize_over(Format format, const Patch &patch,
+                               const uint8_t *data, size_t size);
+
 /// Serialize a patch to a text format (returns string).
 /// Only works for text-based formats like MML.
 SerializeTextResult serialize_text(Format format, const Patch &patch);

@@ -60,11 +60,11 @@ std::optional<Instrument> read_header(std::string_view line,
 
 // ---- Pitch macro ----
 
-/// Two decimals at most. The macro counts 256 steps to the semitone.
+/// Two decimals at most. The macro counts 128 steps to the semitone.
 std::string semitones(int32_t value) {
   char text[32];
   std::snprintf(text, sizeof(text), "%.2f",
-                std::round(value / 256.0 * 100) / 100);
+                std::round(value / 128.0 * 100) / 100);
   std::string_view digits(text);
   digits = digits.substr(0, digits.find_last_not_of('0') + 1);
   if (digits.ends_with('.'))
@@ -173,8 +173,10 @@ Bytes write_mml(const Patch &patch) {
   if (!patch.left || !patch.right)
     out +=
         "; p" + std::to_string(patch.left * 2 + patch.right) + " ; Panning\n";
-  if (!patch.macros.pitch.empty())
-    out += "; @M1 " + pitch_nodes(patch.macros.pitch) + "; pitch\n";
+  // An @M holds pitches, not the steps between them.
+  const Macro &pitch = patch.macros.pitch;
+  if (!pitch.empty() && pitch.type == MacroType::Sequence && pitch.mode == 0)
+    out += "; @M1 " + pitch_nodes(pitch) + "; pitch\n";
   return {out.begin(), out.end()};
 }
 
