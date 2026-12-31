@@ -102,7 +102,7 @@ ParseResult parse_dmf(const Source &in) {
   std::vector<std::string> warnings;
   Reader reader{ByteView(data).subspan(16)};
   const uint8_t version = reader.u8();
-  if (version < 0x12 || version > 0x18)
+  if (version < 0x12 || version > 0x1B)
     warnings.push_back("Untested DMF version " + hex(version) +
                        ", attempting best-effort parse");
   const uint8_t system = reader.u8();
@@ -119,7 +119,11 @@ ParseResult parse_dmf(const Source &in) {
   reader.take(version >= 0x18 ? 4 : 1); // rows per pattern
   const size_t rows = reader.u8();
   reader.take(version <= 0x13 ? 1 : 0); // arpeggio speed
-  reader.take(channels * rows);         // pattern matrix
+  for (size_t i = 0; i < channels * rows; ++i) {
+    reader.take(1); // pattern of the matrix
+    if (version > 0x18)
+      reader.take(reader.u8()); // its name
+  }
   if (reader.rest.empty())
     return Error{"DMF truncated before instruments section"};
 
