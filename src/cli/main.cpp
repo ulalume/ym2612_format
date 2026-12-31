@@ -77,7 +77,7 @@ void print_macros(const std::string &title, const Macros &macros,
     return;
   std::cout << title;
   const char *separator = "";
-  for (auto [name, member] : fields)
+  for (auto [code, name, member] : fields)
     if (const Macro &macro = macros.*member; !macro.empty()) {
       std::cout << separator << name << "(" << macro.values.size() << ")";
       separator = ", ";

@@ -76,9 +76,9 @@ const struct {
          " 0C 64 1F 12 02 0F 01 03 00 07 0D 07 06 01 02 05 04 00 01 04 03 00"
          " 0F 7F 14 1F 0E 01 00 02 06 1E 0F 01 0E 09 0A 0D 0C 01 00 02 0B 08")},
     {Format::Fui, kNothing,
-     hex("46 49 4E 53 00 00 01 00 4E 41 05 00 6E 61 6D 65 00 46 4D 24 00"
-         " F4 56 13 00 0C 64 DF 92 07 2F 0D 00 47 06 41 02 03 54 00 00"
-         "             6F 7F 94 1F 1E E1 0F 00 21 0E 09 8A 0B DC 08 00"
+     hex("46 49 4E 53 B6 00 01 00 4E 41 05 00 6E 61 6D 65 00 46 4D 24 00"
+         " F4 56 13 00 0C 64 DF 92 47 2F 0D 00 47 06 41 02 43 54 00 00"
+         "             6F 7F 94 1F 5E E1 0F 00 21 0E 09 8A 4B DC 08 00"
          " 45 4E 00 00")},
     {Format::Ins, kSensitivity | kSsg,
      hex("4D 56 53 49 31 6E 61 6D 65 00 7C 17 3F 51 64 06 7F 0E DF 41 94 09"
@@ -264,7 +264,7 @@ void dmf() {
           " 00 01 00 02 00 00 00 07 04 05 00 06 00 00 01 04 03 00"
           " 00 14 00 1F 00 00 00 0F 01 0E 00 7F 00 00 02 06 1E 0F"
           " 01 09 00 0A 00 00 00 01 0C 0D 00 0E 00 00 00 02 0B 08");
-  for (int version : {0x12, 0x13, 0x18}) {
+  for (int version : {0x12, 0x13, 0x18, 0x19, 0x1B}) {
     const bool old = version < 0x13;
     Bytes file = bytes(".DelekDefleMask.");
     append(file, {uint8_t(version), 2, 1, 'S', 1, 'A'});
@@ -272,8 +272,12 @@ void dmf() {
     append(file, Bytes(version < 0x18 ? 1 : 4)); // rows per pattern
     file.push_back(2);                           // rows of the matrix
     append(file, Bytes(version > 0x13 ? 0 : 1)); // arpeggio speed
-    append(file, Bytes(10 * 2));                 // matrix
-    file.push_back(3);                           // instruments
+    for (int i = 0; i < 10 * 2; ++i) {           // matrix
+      file.push_back(0);
+      if (version >= 0x19)
+        append(file, i % 3 ? Bytes{0} : Bytes{2, 'A', 'B'}); // pattern name
+    }
+    file.push_back(3);         // instruments
     append(file, {1, 'P', 0}); // a PSG instrument with four macros
     append(file, {2, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0});
     append(file, {4, 'n', 'a', 'm', 'e', 1});
@@ -322,6 +326,8 @@ template <size_t N> void fill(Macro *(&&macros)[N], int seed) {
     macro->release = uint8_t(seed);
     macro->speed = uint8_t(seed % 5);
     macro->delay = uint8_t(seed % 7);
+    macro->mode = uint8_t(seed % 2);
+    macro->instant_release = seed % 4 == 0;
     ++seed;
   }
 }
@@ -331,7 +337,7 @@ Patch sample_with_macros() {
   ChannelMacros &m = p.macros;
   fill({&m.volume, &m.arpeggio, &m.duty, &m.wave, &m.pitch, &m.ex1, &m.ex2,
         &m.ex3, &m.algorithm, &m.feedback, &m.fms, &m.ams, &m.pan_left,
-        &m.pan_right, &m.phase_reset},
+        &m.pan_right, &m.phase_reset, &m.ex4},
        1);
   int seed = 20;
   for (OperatorMacros &o : p.operator_macros)
@@ -341,37 +347,154 @@ Patch sample_with_macros() {
   return p;
 }
 
+/// file_of(Format::Fui) with more features before the last one.
+Bytes fui_with(const std::string &features) {
+  Bytes file = file_of(Format::Fui);
+  file.resize(file.size() - 4);
+  append(file, hex(features + " 45 4E 00 00"));
+  return file;
+}
+
+Bytes write_over(const Patch &patch, const Bytes &file) {
+  auto result = serialize_over(Format::Fui, patch, file.data(), file.size());
+  CHECK(is_ok(result));
+  return is_ok(result) ? get_ok(result) : Bytes{};
+}
+
+/// The value of `patch` in a list of macros with one value each.
+template <class Macros, size_t N>
+void check_codes(const std::string &feature, Macros Patch::*macros,
+                 Macro Macros::*const (&members)[N]) {
+  for (size_t code = 0; code < N; ++code)
+    if (members[code]) {
+      Patch p = sample();
+      (p.*macros.*members[code]).values = {5};
+      const Bytes file = write(Format::Fui, p);
+      // The size of the headers, then the code
+      const size_t at = file.size() - 4 - 12;
+      CHECK(Bytes(file.begin() + ptrdiff_t(at) - 4, file.end() - 4) ==
+            hex(feature + " 0C 00 08 00 " + "0123456789AB"[code] +
+                " 01 FF FF 00 01 00 01 05 FF"));
+    }
+}
+
 void macros() {
   const Patch p = sample_with_macros();
   for (Format format : {Format::Fui, Format::Gin})
     CHECK(single(read(format, write(format, p))) == p);
 
-  // Code, length, loop, release, mode, type, delay, speed, values
+  // Size of the headers; code, length, loop, release, mode, type, delay,
+  // speed, values
+  const std::string pitch = "04 02 01 FF 01 8D 02 03 FF FF 2C 01";
+  const std::string am = "00 01 FF FF 00 01 00 01 01";
+  const std::string all =
+      "4D 41 0F 00 08 00 " + pitch + " FF 4F 32 0C 00 08 00 " + am + " FF";
   Patch one = sample();
-  one.macros.pitch = {{-1, 300}, MacroType::LFO, 1, 255, 3, 2};
+  one.macros.pitch = {{-1, 300}, MacroType::LFO, 1, 255, 3, 2, 1, true};
   one.operator_macros[1].am.values = {1};
-  Bytes expected = file_of(Format::Fui);
-  expected.resize(expected.size() - 4);
-  append(expected, hex("4D 41 0D 00 04 02 01 FF 00 84 02 03 FF FF 2C 01 FF"
-                       " 4F 32 0A 00 0A 01 FF FF 00 00 00 01 01 FF"
-                       " 45 4E 00 00"));
-  CHECK(write(Format::Fui, one) == expected);
+  CHECK(write(Format::Fui, one) == fui_with(all));
+  CHECK(single(read(Format::Fui, fui_with(all))) == one);
 
-  // A macro of an unknown kind before the known one
-  Bytes unknown = file_of(Format::Fui);
-  unknown.resize(unknown.size() - 4);
-  append(unknown, hex("4D 41 16 00 0F 01 FF FF 00 00 00 01 05"
-                      " 04 02 01 FF 00 84 02 03 FF FF 2C 01 FF"
-                      " 4F 32 0A 00 0A 01 FF FF 00 00 00 01 01 FF"
-                      " 45 4E 00 00"));
-  CHECK(single(read(Format::Fui, unknown)) == one);
+  using C = ChannelMacros;
+  check_codes<C, 12>("4D 41", &Patch::macros,
+                     {&C::volume, &C::arpeggio, &C::duty, &C::wave, &C::pitch,
+                      &C::ex1, &C::ex2, &C::ex3, &C::algorithm, &C::feedback,
+                      &C::fms, &C::ams});
 
-  // A list that ends with its last macro, without the end mark
-  Bytes open = file_of(Format::Fui);
-  open.resize(open.size() - 4);
-  append(open, hex("4D 41 0C 00 04 02 01 FF 00 84 02 03 FF FF 2C 01"));
-  one.operator_macros[1].am.values.clear();
-  CHECK(single(read(Format::Fui, open)) == one);
+  // Longer headers, a macro that the YM2612 lacks, and no end mark
+  CHECK(
+      single(read(Format::Fui,
+                  fui_with("4D 41 1B 00 0A 00 11 01 FF FF 00 01 00 01 00 00 05 "
+                           "04 02 01 FF 01 8D 02 03 00 00 FF FF 2C 01"
+                           " 4F 32 0C 00 08 00 " +
+                           am + " FF"))) == one);
+
+  // TL macros, and the range of ADSR and LFO ones, were volumes before 167.
+  Bytes old = fui_with("4F 31 19 00 08 00 06 02 FF FF 00 01 00 01 7F 00"
+                       " 06 03 FF FF 00 03 00 01 7F 00 05 FF");
+  old[4] = 166;
+  CHECK((single(read(Format::Fui, old)).operator_macros[0].tl.values ==
+         std::vector<int32_t>{0, 127, 5}));
+  Patch p166 = sample();
+  p166.operator_macros[0].tl.values = {0, 127};
+  old = file_of(Format::Fui);
+  old[4] = 166;
+  Bytes expected =
+      fui_with("4F 31 0D 00 08 00 06 02 FF FF 00 01 00 01 7F 00 FF");
+  expected[4] = 166;
+  CHECK(write_over(p166, old) == expected);
+
+  // From version 245 on, ADSR and LFO macros mean something else.
+  Bytes later = fui_with(all);
+  later[4] = 245;
+  later.insert(later.begin() + 25, 0); // the block of the FM parameters
+  later[19] = 0x25;
+  Patch without = one;
+  without.macros.pitch = {};
+  CHECK(single(read(Format::Fui, later)) == without);
+  CHECK(write_over(without, later) == later);
+}
+
+/// What a file holds beyond a patch stays when the patch is written over it.
+void write_over_fui() {
+  // Bits and features that the YM2612 lacks, macro 17 and wavetables
+  Bytes file = file_of(Format::Fui);
+  file[21] = 0x34;                                     // operators 3 and 4 off
+  file[22] |= 0x88, file[23] |= 0xE0, file[24] = 0x25; // FMS2, preset
+  file[25] |= 0x80, file[29] |= 0x80, file[31] = 0x50, file[32] = 0x7F;
+  file.resize(file.size() - 4);
+  const std::string unknown = "11 01 00 FF 00 01 00 01 09";
+  const std::string volume = "00 02 FF 00 00 00 00 01 7F 40";
+  append(file, hex("4D 41 16 00 08 00 " + unknown + " " + volume + " FF"));
+  append(file, hex("58 58 03 00 01 02 03 57 4C 0B 00 02 00 01"));
+  const size_t pointers = file.size();
+  append(file, uint64_t(file.size() + 8 + 4), 4);
+  append(file, 0, 4);
+  append(file, hex("45 4E 00 00 57 41 56 45"));
+
+  const Patch p = single(read(Format::Fui, file));
+  CHECK(p.macros.volume.values == std::vector<int32_t>({127, 64}));
+  CHECK(write_over(p, file) == file);
+
+  Patch changed = p;
+  changed.name = "longer";
+  changed.operators[0].tl = 1;
+  changed.operators[0].dt = 0;
+  changed.macros.volume.values = {1};
+  changed.macros.arpeggio.values = {12};
+  Bytes expected = file;
+  expected.erase(expected.begin() + 8, expected.begin() + 17);
+  const Bytes name = hex("4E 41 07 00 6C 6F 6E 67 65 72 00");
+  expected.insert(expected.begin() + 8, name.begin(), name.end());
+  expected[27] = 0xBC, expected[28] = 0x01;
+  const Bytes tail(expected.begin() + 59 + 4 + 22, expected.end());
+  expected.resize(59);
+  append(expected, hex("4D 41 1E 00 08 00 " + unknown +
+                       " 00 01 FF 00 00 01 00 01 01"
+                       " 01 01 FF FF 00 01 00 01 0C FF"));
+  append(expected, tail);
+  const uint32_t moved = uint32_t(expected.size() - 4);
+  std::copy_n(reinterpret_cast<const uint8_t *>(&moved), 4,
+              expected.end() - 16);
+  CHECK(pointers + 2 + 8 == expected.size() - 16);
+  CHECK(write_over(changed, file) == expected);
+  CHECK(single(read(Format::Fui, expected)) == changed);
+
+  // No macros are left.
+  changed.macros = {};
+  const Bytes none = write_over(changed, file);
+  CHECK(single(read(Format::Fui, none)) == changed);
+
+  // Without a name and an end; other formats and damaged files are written anew
+  Bytes bare = file_of(Format::Fui);
+  bare.erase(bare.begin() + 8, bare.begin() + 17);
+  bare.resize(bare.size() - 4);
+  CHECK(write_over(single(parse_as(Format::Fui, bare.data(), bare.size())),
+                   bare) == bare);
+  for (const Bytes &other : {Bytes{}, bytes("FINS"), file_of(Format::Eif)})
+    CHECK(write_over(sample(), other) == file_of(Format::Fui));
+  auto dmp = serialize_over(Format::Dmp, sample(), file.data(), file.size());
+  CHECK(is_ok(dmp) && get_ok(dmp) == file_of(Format::Dmp));
 }
 
 // ---- GIN ----
@@ -572,7 +695,7 @@ void mml() {
   CHECK(mml_of(p) == head + "; 'lfo 2 3' ; LFO\n");
   CHECK(single(read(Format::Mml, mml_of(p))) == sample_without(kSensitivity));
   p.lfo_enable = true, p.lfo_frequency = 5, p.right = false;
-  p.macros.pitch.values = {256};
+  p.macros.pitch.values = {128};
   CHECK(mml_of(p) == head + "; 'lforate 6' 'lfo 2 3' ; LFO\n"
                             "; p2 ; Panning\n; @M1 1 ; pitch\n");
   p.left = false, p.right = true;
@@ -603,7 +726,7 @@ void mml() {
   CHECK(single(read(Format::Mml, "@1 fm 5 ; name\n" + kRows)) == expected);
 }
 
-/// The pitch macro as nodes of an @M definition; 256 is a semitone.
+/// The pitch macro as nodes of an @M definition; 128 is a semitone.
 void mml_pitch() {
   const struct {
     std::vector<int32_t> values;
@@ -611,17 +734,17 @@ void mml_pitch() {
     const char *nodes;
   } cases[] = {
       {{0}, 255, 1, "0"},
-      {{128}, 255, 1, "0.5"},
-      {{-26}, 255, 1, "-0.1"},
-      {{-1}, 255, 1, "0"},
-      {{512, 512, 512}, 255, 1, "2:3"},
-      {{0, 256, 512, 768}, 255, 1, "0>3:4"},
-      {{0, 256, 512, 512, 512}, 255, 1, "0>2:3 2:2"},
-      {{256}, 255, 4, "1:4"},
-      {{0, 256}, 255, 3, "0>1:6"},
-      {{0, 0, 256, 512}, 2, 1, "0:2 | 1>2:2"},
-      {{0, 256, 512}, 1, 1, "0 | 1>2:2"},
-      {{0, 256, 512}, 0, 1, "| 0>2:3"},
+      {{64}, 255, 1, "0.5"},
+      {{-13}, 255, 1, "-0.1"},
+      {{-1}, 255, 1, "-0.01"},
+      {{256, 256, 256}, 255, 1, "2:3"},
+      {{0, 128, 256, 384}, 255, 1, "0>3:4"},
+      {{0, 128, 256, 256, 256}, 255, 1, "0>2:3 2:2"},
+      {{128}, 255, 4, "1:4"},
+      {{0, 128}, 255, 3, "0>1:6"},
+      {{0, 0, 128, 256}, 2, 1, "0:2 | 1>2:2"},
+      {{0, 128, 256}, 1, 1, "0 | 1>2:2"},
+      {{0, 128, 256}, 0, 1, "| 0>2:3"},
   };
   for (const auto &[values, loop, speed, nodes] : cases) {
     Patch p;
@@ -630,6 +753,11 @@ void mml_pitch() {
     p.macros.pitch.speed = uint8_t(speed);
     const std::string line = "; @M1 " + std::string(nodes) + " ; pitch\n";
     CHECK(mml_of(p).ends_with(line));
+    // Neither steps to add up nor an LFO are pitches.
+    p.macros.pitch.mode = 1;
+    CHECK(!mml_of(p).ends_with(line));
+    p.macros.pitch.mode = 0, p.macros.pitch.type = MacroType::LFO;
+    CHECK(!mml_of(p).ends_with(line));
   }
 }
 
@@ -754,6 +882,7 @@ int main() {
   detune();
   dmf();
   macros();
+  write_over_fui();
   gin();
   ginpkg();
   ginpkg_history();

@@ -28,7 +28,8 @@ struct Operator {
 
 // ---- Macro types ----
 
-/// Playback mode of a macro sequence.
+/// Playback mode of a macro sequence. The values of ADSR and LFO have the
+/// meaning they have in Furnace files before version 245.
 enum class MacroType : uint8_t {
   Sequence = 0, ///< Step-by-step value sequence
   ADSR = 1,     ///< Envelope generator
@@ -39,10 +40,12 @@ enum class MacroType : uint8_t {
 struct Macro {
   std::vector<int32_t> values; ///< Sequence values
   MacroType type = MacroType::Sequence;
-  uint8_t loop = 255;    ///< Loop position (255 = no loop)
-  uint8_t release = 255; ///< Release position (255 = no release)
-  uint8_t speed = 1;     ///< Ticks per step
-  uint8_t delay = 0;     ///< Ticks before macro starts
+  uint8_t loop = 255;           ///< Loop position (255 = no loop)
+  uint8_t release = 255;        ///< Release position (255 = no release)
+  uint8_t speed = 1;            ///< Ticks per step
+  uint8_t delay = 0;            ///< Ticks before macro starts
+  uint8_t mode = 0;             ///< 1 = pitch: values add up; otherwise unused
+  bool instant_release = false; ///< Go to the release point at once at key-off
 
   bool empty() const { return values.empty(); }
   bool operator==(const Macro &) const = default;
@@ -51,10 +54,10 @@ struct Macro {
 /// Macros of the channel.
 struct ChannelMacros {
   Macro volume;
-  Macro arpeggio;
+  Macro arpeggio; ///< Semitones, or a note + 2^30 for a fixed one
   Macro duty;
   Macro wave;
-  Macro pitch;
+  Macro pitch; ///< 128 to the semitone
   Macro ex1;
   Macro ex2;
   Macro ex3;
@@ -65,13 +68,14 @@ struct ChannelMacros {
   Macro pan_left;
   Macro pan_right;
   Macro phase_reset;
+  Macro ex4; ///< Operators that sound, bit 0 for the first
 
   bool empty() const {
     return volume.empty() && arpeggio.empty() && duty.empty() && wave.empty() &&
            pitch.empty() && ex1.empty() && ex2.empty() && ex3.empty() &&
            algorithm.empty() && feedback.empty() && fms.empty() &&
            ams.empty() && pan_left.empty() && pan_right.empty() &&
-           phase_reset.empty();
+           phase_reset.empty() && ex4.empty();
   }
 
   bool operator==(const ChannelMacros &) const = default;
@@ -79,16 +83,16 @@ struct ChannelMacros {
 
 /// Macros of an operator.
 struct OperatorMacros {
-  Macro tl;
+  Macro tl; ///< As in the register
   Macro ar;
   Macro dr;
   Macro d2r;
   Macro rr;
   Macro sl;
-  Macro dt;
+  Macro dt; ///< Linear: 0-6 for -3 to +3
   Macro ml;
   Macro rs;
-  Macro ssg;
+  Macro ssg; ///< Waveform, plus 8 when enabled
   Macro am;
 
   bool empty() const {
